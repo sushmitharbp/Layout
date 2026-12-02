@@ -4019,12 +4019,12 @@ function renderReviewModal(mo) {
                                 <strong style="color: #0369a1;"><i class="fa-solid fa-file-image"></i> ${escapeHtml(mo.layout_doc_filename || 'Attached / OptiCutter Layout Screenshot')}</strong>
                                 <small class="text-muted" style="display: block;">Click screenshot to open full size in a new tab</small>
                             </div>
-                            <a href="${escapeHtml(mo.layout_doc_url)}" target="_blank" class="btn btn-secondary btn-sm" style="color: #0284c7; border-color: #0284c7;">
+                            <button type="button" onclick="openLayoutImageInTab(this.dataset.url, this.dataset.title)" data-url="${escapeHtml(mo.layout_doc_url)}" data-title="${escapeHtml(mo.layout_doc_filename || 'OptiCutter Layout')}" class="btn btn-secondary btn-sm" style="color: #0284c7; border-color: #0284c7;">
                                 <i class="fa-solid fa-arrow-up-right-from-square"></i> View Full Size
-                            </a>
+                            </button>
                         </div>
                         <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px; text-align: center;">
-                            <img src="${escapeHtml(mo.layout_doc_url)}" alt="Attached Layout Screenshot" style="max-width: 100%; max-height: 360px; object-fit: contain; border-radius: 4px; cursor: zoom-in;" onclick="window.open('${escapeHtml(mo.layout_doc_url)}', '_blank')">
+                            <img src="${escapeHtml(mo.layout_doc_url)}" alt="Attached Layout Screenshot" style="max-width: 100%; max-height: 360px; object-fit: contain; border-radius: 4px; cursor: zoom-in;" data-url="${escapeHtml(mo.layout_doc_url)}" data-title="${escapeHtml(mo.layout_doc_filename || 'OptiCutter Layout')}" onclick="openLayoutImageInTab(this.dataset.url, this.dataset.title)">
                         </div>
                     </div>
                 `;
@@ -10892,7 +10892,10 @@ async function applyCutOptimizerResults() {
             const thumbImg = document.getElementById("layoutThumbImg");
             if (thumbWrap && thumbImg) {
                 try {
-                    thumbImg.src = URL.createObjectURL(moFile);
+                    const objUrl = URL.createObjectURL(moFile);
+                    thumbImg.src = objUrl;
+                    thumbImg.style.cursor = "zoom-in";
+                    thumbImg.onclick = () => openLayoutImageInTab(objUrl, moFile.name || "OptiCutter Layout");
                     thumbWrap.style.display = "flex";
                 } catch (e) {}
             }
@@ -13614,6 +13617,32 @@ function shareActiveMoWhatsApp() {
     }
     openMoWhatsApp(activeReviewMo, "STAGE_UPDATE");
 }
+
+function openLayoutImageInTab(url, title = "Layout Drawing") {
+    if (!url) return;
+    try {
+        if (String(url).startsWith("data:")) {
+            const parts = url.split(",");
+            const mimeMatch = parts[0].match(/:(.*?);/);
+            const mime = mimeMatch ? mimeMatch[1] : "image/png";
+            const bstr = atob(parts[1] || "");
+            let n = bstr.length;
+            const u8arr = new Uint8Array(n);
+            while (n--) u8arr[n] = bstr.charCodeAt(n);
+            const blobUrl = URL.createObjectURL(new Blob([u8arr], { type: mime }));
+            const win = window.open(blobUrl, "_blank");
+            if (win) return;
+        }
+        window.open(url, "_blank");
+    } catch (e) {
+        const w = window.open("", "_blank");
+        if (w) {
+            w.document.write(`<!DOCTYPE html><html><head><title>${escapeHtml(title)}</title></head><body style="margin:0;background:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh;"><img src="${escapeHtml(url)}" style="max-width:98vw;max-height:98vh;object-fit:contain;"></body></html>`);
+            w.document.close();
+        }
+    }
+}
+window.openLayoutImageInTab = openLayoutImageInTab;
 
 window.openMoWhatsApp = openMoWhatsApp;
 window.shareActiveMoWhatsApp = shareActiveMoWhatsApp;
