@@ -204,15 +204,28 @@ class CutListOptimizer2D:
                                     if max_cols <= 0 or max_rows <= 0:
                                         continue
 
-                                    # Find best grid (c, r) to pack up to needed blanks in a clean rectangle
+                                    # Find best grid (c, r) to pack up to needed blanks in the tightest clean rectangle
+                                    # (minimizing internal empty slots and maximizing remaining usable free area)
                                     best_c, best_r = 1, 1
                                     max_fit = 0
+                                    best_grid_tie = (-1e18, -1e18)
                                     for r in range(1, max_rows + 1):
                                         c = min(max_cols, math.ceil(needed / r))
                                         count = min(needed, c * r)
-                                        if count > max_fit:
+                                        bw_cand = round(c * bw + max(0, c - 1) * kerf_val, 1)
+                                        bh_cand = round(r * bh + max(0, r - 1) * kerf_val, 1)
+                                        rw_cand = max(0.0, fr["w"] - bw_cand - kerf_val)
+                                        rh_cand = max(0.0, fr["h"] - bh_cand - kerf_val)
+                                        max_free_after = max(
+                                            rw_cand * bh_cand, fr["w"] * rh_cand,
+                                            rw_cand * fr["h"], bw_cand * rh_cand
+                                        )
+                                        wasted_slots = (c * r) - count
+                                        grid_tie = (-wasted_slots, max_free_after)
+                                        if count > max_fit or (count == max_fit and grid_tie > best_grid_tie):
                                             max_fit = count
                                             best_c, best_r = c, r
+                                            best_grid_tie = grid_tie
 
                                     block_w = round(best_c * bw + max(0, best_c - 1) * kerf_val, 1)
                                     block_h = round(best_r * bh + max(0, best_r - 1) * kerf_val, 1)
@@ -333,12 +346,12 @@ class CutListOptimizer2D:
                 "parts_summary": []
             }
 
-        # Select layout that maximizes parts placed, yield %, and largest rectangular offcut
+        # Select layout that maximizes yield % (maximum space used), then parts placed, then largest offcut
         best = max(
             candidates,
             key=lambda c: (
-                c["total_blanks"],
                 c["yield_pct"],
+                c["total_blanks"],
                 c["max_rem"]
             )
         )
