@@ -545,6 +545,8 @@ function renderOrders() {
             routeHtml = `<span class="table-route-pill" title="Fast-Track Standard Route">Shearing <i class="fa-solid fa-arrow-right"></i> ERP (Direct)</span>`;
         } else if (mo.workflow_path === "PURCHASE_ERP") {
             routeHtml = `<span class="table-route-pill" title="Constraint Review Route">Shearing <i class="fa-solid fa-arrow-right"></i> Purchase <i class="fa-solid fa-arrow-right"></i> ERP</span>`;
+        } else if (mo.workflow_path === "KRYSALIS_ERP") {
+            routeHtml = `<span class="table-route-pill" title="Krysalis Review to ERP Route">Shearing <i class="fa-solid fa-arrow-right"></i> Krysalis <i class="fa-solid fa-arrow-right"></i> ERP</span>`;
         } else {
             routeHtml = `<span class="table-route-pill" title="Non-Standard Layout Review Route">Shearing <i class="fa-solid fa-arrow-right"></i> Krysalis <i class="fa-solid fa-arrow-right"></i> Purchase <i class="fa-solid fa-arrow-right"></i> ERP</span>`;
         }
@@ -2837,8 +2839,16 @@ function recalculateWorkflowRoute(failedConstraintsList = null) {
 
     if (!isStd && !highYieldBypass) {
         banner.className = "workflow-route-preview krysalis";
-        title.innerHTML = `<i class="fa-solid fa-compass-drafting"></i> Route: Shearing ➔ Krysalis Review ➔ Purchase ➔ ERP`;
-        desc.textContent = "Non-standard layout detected (Yield ≤ 96%). Requires layout document review by Consultants (Krysalis), followed by Purchase clearance and ERP release.";
+        if (!constraintsMet) {
+            title.innerHTML = `<i class="fa-solid fa-compass-drafting"></i> Route: Shearing ➔ Krysalis Review ➔ Purchase ➔ ERP`;
+            const failNames = (failedConstraintsList && failedConstraintsList.length > 0)
+                ? failedConstraintsList.join(", ")
+                : [!stockOk && "RM Stock Shortfall", !mrpOk && "No MRP Target (N/A)", !remOk && "Plan Exceeds Remaining Demand"].filter(Boolean).join(", ");
+            desc.textContent = `Non-standard layout (Yield ≤ 96%) & constraint failed (${failNames || "Purchase Clearance Required"}). Routes to Krysalis, then Purchase, then ERP.`;
+        } else {
+            title.innerHTML = `<i class="fa-solid fa-compass-drafting"></i> Route: Shearing ➔ Krysalis Review ➔ ERP`;
+            desc.textContent = "Non-standard layout (Yield ≤ 96%) with all constraints satisfied. Routes to Krysalis review and then directly to ERP (skips Purchase).";
+        }
     } else if (!constraintsMet) {
         banner.className = "workflow-route-preview warning";
         title.innerHTML = `<i class="fa-solid fa-cart-shopping"></i> Route: Shearing ➔ Purchase Approval ➔ ERP`;
@@ -4125,6 +4135,12 @@ function renderStepper(mo) {
         steps = [
             { id: "shearing", title: "Shearing Initiated" },
             { id: "purchase", title: "Purchase Review" },
+            { id: "erp", title: "ERP Signoff" }
+        ];
+    } else if (mo.workflow_path === "KRYSALIS_ERP") {
+        steps = [
+            { id: "shearing", title: "Shearing Initiated" },
+            { id: "krysalis", title: "Krysalis Review" },
             { id: "erp", title: "ERP Signoff" }
         ];
     } else {

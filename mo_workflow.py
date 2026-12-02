@@ -515,12 +515,12 @@ class MOWorkflowEngine:
     def evaluate_workflow_path(self, is_standard_layout, constraints_satisfied, yield_pct=None):
         """
         Determines the approval pipeline based on rules:
-        1. Yield > 96% (Standard or Non-Standard):
+        1. Yield > 96% (Standard or Non-Standard) OR Standard layout:
            - All constraints satisfied -> DIRECT_ERP (Shearing -> ERP)
            - Any constraint failed     -> PURCHASE_ERP (Shearing -> Purchase -> ERP)
-        2. Standard (Yield <= 96% or unknown) + All Constraints Satisfied => DIRECT_ERP
-        3. Standard (Yield <= 96% or unknown) + Any Constraint Failed     => PURCHASE_ERP
-        4. Non-Standard (Yield <= 96% or unknown)                        => KRYSALIS_PURCHASE_ERP
+        2. Non-Standard (Yield <= 96% or unknown):
+           - All constraints satisfied -> KRYSALIS_ERP (Shearing -> Krysalis -> ERP)
+           - Any constraint failed     -> KRYSALIS_PURCHASE_ERP (Shearing -> Krysalis -> Purchase -> ERP)
         """
         y_val = None
         if yield_pct is not None and str(yield_pct).strip() not in ("", "N/A", "None"):
@@ -532,11 +532,18 @@ class MOWorkflowEngine:
         high_yield_bypass = (y_val is not None and y_val > 96.0)
 
         if not is_standard_layout and not high_yield_bypass:
+            if not constraints_satisfied:
+                return {
+                    "path": "KRYSALIS_PURCHASE_ERP",
+                    "first_stage": "KRYSALIS",
+                    "status": "PENDING_KRYSALIS",
+                    "description": "Non-standard layout (Yield <= 96%) with failed constraints requires Krysalis review, Purchase clearance, and final ERP approval."
+                }
             return {
-                "path": "KRYSALIS_PURCHASE_ERP",
+                "path": "KRYSALIS_ERP",
                 "first_stage": "KRYSALIS",
                 "status": "PENDING_KRYSALIS",
-                "description": "Non-standard layout requires Krysalis review, Purchase clearance, and final ERP approval."
+                "description": "Non-standard layout (Yield <= 96%) with all constraints satisfied routes to Krysalis review, then directly to ERP approval."
             }
         
         if not constraints_satisfied:
@@ -839,8 +846,19 @@ class MOWorkflowEngine:
         next_status = None
 
         if current_stage == "KRYSALIS":
-            next_stage = "PURCHASE"
-            next_status = "PENDING_PURCHASE"
+            cs_obj = mo.get("constraints_status") or {}
+            if isinstance(cs_obj, str):
+                try:
+                    cs_obj = json.loads(cs_obj)
+                except Exception:
+                    cs_obj = {}
+            all_sat = cs_obj.get("all_satisfied", True) if isinstance(cs_obj, dict) else True
+            if path == "KRYSALIS_ERP" or ("PURCHASE" not in str(path) and all_sat):
+                next_stage = "ERP"
+                next_status = "PENDING_ERP"
+            else:
+                next_stage = "PURCHASE"
+                next_status = "PENDING_PURCHASE"
         elif current_stage == "PURCHASE":
             next_stage = "ERP"
             next_status = "PENDING_ERP"
