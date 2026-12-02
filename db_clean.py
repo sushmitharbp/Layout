@@ -530,8 +530,9 @@ def create_rm(data):
 
 def get_produced_qty_from_app_mo(part_no, company_id=None):
     """
-    Computes total quantity already produced for this part across active MOs in app_mo scoped by company_id.
-    Excludes REJECTED MOs.
+    Computes total quantity already produced for this part across MOs in app_mo scoped by company_id
+    that have received final ERP approval / release (RELEASED_TO_ERP / COMPLETED).
+    Excludes pending/in-progress and REJECTED MOs.
     """
     if not SUPABASE_URL or not SUPABASE_KEY or not part_no:
         return 0.0
@@ -544,7 +545,11 @@ def get_produced_qty_from_app_mo(part_no, company_id=None):
         total_produced = 0.0
 
         for mo in mos:
-            if str(mo.get("status", "")).upper() == "REJECTED":
+            mo_status = str(mo.get("status", "")).upper()
+            mo_stage = str(mo.get("current_stage", "")).upper()
+            if "REJECTED" in mo_status:
+                continue
+            if mo_status not in ("RELEASED_TO_ERP", "RELEASED", "COMPLETED") and mo_stage != "COMPLETED":
                 continue
             parts = mo.get("parts_produced")
             if isinstance(parts, str):
