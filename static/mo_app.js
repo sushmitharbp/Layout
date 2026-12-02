@@ -13137,17 +13137,10 @@ async function printMoByNumber(moNumber) {
         alert("Material Order details not found for printing.");
         return;
     }
-    printMoOrder(mo);
+    await printMoOrder(mo);
 }
 
-function isReleasedMo(mo) {
-    if (!mo) return false;
-    const st = String(mo.status || "").toUpperCase();
-    const sg = String(mo.current_stage || "").toUpperCase();
-    return st === "RELEASED_TO_ERP" || st === "RELEASED" || st === "COMPLETED" || sg === "COMPLETED";
-}
-
-function printMoOrder(moOverride = null) {
+async function printMoOrder(moOverride = null) {
     const mo = moOverride || activeReviewMo;
     if (!mo) {
         alert("No Material Order selected to print.");
@@ -13158,31 +13151,150 @@ function printMoOrder(moOverride = null) {
         return;
     }
 
-    const parts = Array.isArray(mo.parts) && mo.parts.length > 0
-        ? mo.parts
-        : (Array.isArray(mo.parts_produced) && mo.parts_produced.length > 0
-            ? mo.parts_produced
-            : [{ part_no: mo.part_no || "-", base_part: mo.base_part || "-", size: `${mo.thickness || "-"} × ${mo.length || "-"} × ${mo.width || "-"}`, target_qty: mo.target_qty || 0, blank_qty: mo.blanks_per_sheet || "-" }]);
+    let cs = mo.constraints_status || {};
+    if (typeof cs === "string") {
+        try { cs = JSON.parse(cs); } catch (_) { cs = {}; }
+    }
+
+    const _parseParts = (val) => {
+        if (Array.isArray(val)) return val;
+        if (typeof val === "string") {
+            try {
+                const parsed = JSON.parse(val);
+                return Array.isArray(parsed) ? parsed : [];
+            } catch (_) { return []; }
+        }
+        return [];
+    };
+
+    let parts = _parseParts(mo.parts);
+    if (!parts.length) parts = _parseParts(mo.parts_produced);
+    if (!parts.length) parts = _parseParts(mo.parts_list);
+    if (!parts.length) parts = _parseParts(cs.parts);
+    if (!parts.length) parts = _parseParts(cs.parts_list);
+    if (!parts.length) {
+        const slotParts = [mo.part1, mo.part2, mo.part3, mo.part4].filter(p => p && typeof p === "object");
+        if (slotParts.length) parts = slotParts;
+    }
+    if (!parts.length) {
+        parts = [{
+            part_no: mo.part_no || "-",
+            base_part: mo.base_part || "-",
+            size: `${mo.thickness || "-"} × ${mo.length || "-"} × ${mo.width || "-"}`,
+            target_qty: mo.target_qty || 0,
+            blank_qty: mo.blanks_per_sheet || "-",
+            strip_per_blank_qty: mo.strip_per_blank_qty || mo.strip_qty || 1
+        }];
+    }
+
+    // Fetch live part MRP stats (or reuse reviewIntelData if matching this MO)
+    let intelData = (activeReviewMo && activeReviewMo.mo_number === mo.mo_number && reviewIntelData) ? reviewIntelData : null;
+    if (!intelData && (mo.part_no || parts[0]?.part_no)) {
+        try {
+            const primaryP = mo.part_no || parts[0].part_no;
+            const cid = mo.company_id || mo.branch_code || window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
+            const params = new URLSearchParams({
+                rm: mo.rm_erp || mo.rm_code || "",
+                grade: mo.grade || "",
+                thickness: mo.thickness || "",
+                length: mo.length || "",
+                width: mo.width || "",
+                sheets: mo.sheets_required || 1,
+                company_id: cid,
+                branch: cid
+            });
+            parts.forEach(p => { if (p?.part_no) params.append("parts", p.part_no); });
+            const iRes = await fetch(`/api/intelligence/part/${encodeURIComponent(primaryP)}?${params.toString()}`);
+            if (iRes.ok) intelData = await iRes.json();
+        } catch (_) {}
+    }
 
     const isStd = mo.is_standard_layout !== false && String(mo.is_standard_layout).toLowerCase() !== "false";
-    const docUrl = mo.layout_doc_url || "";
-    const isDocImg = Boolean(docUrl) && (/\.(png|jpe?g|svg|webp|gif)(\?.*)?$/i.test(mo.layout_doc_filename || docUrl) || String(docUrl).startsWith("data:image/"));
-    const stdImgUrl = mo.image_url || mo.layout_record?.image_url || "";
+    const docUrl = mo.layout_doc_url || cs.layout_doc_url || "";
+    const docName = mo.layout_doc_filename || cs.layout_doc_filename || "";
+    const isDocImg = Boolean(docUrl) && (/\.(png|jpe?g|svg|webp|gif)(\?.*)?$/i.test(docName || docUrl) || String(docUrl).startsWith("data:image/"));
+    const stdImgUrl = mo.image_url || mo.layout_record?.image_url || cs.image_url || "";
 
     const layoutImages = [];
-    if (isDocImg) layoutImages.push({ label: mo.layout_doc_filename || "Attached Layout Image", url: docUrl });
-    if (stdImgUrl && stdImgUrl !== docUrl) layoutImages.push({ label: "Standardized CAD Layout Drawing", url: stdImgUrl });
+    if (isDocImg) layoutImages.push({ label: docName || (isStd ? "Attached Layout Image" : "Non-Standard / OptiCutter Layout Image"), url: docUrl });
+    if (stdImgUrl && stdImgUrl !== docUrl) layoutImages.push({ label: isStd ? "Standardized CAD Layout Drawing" : "Non-Standard Layout Drawing", url: stdImgUrl });
 
-    const partsRowsHtml = parts.map((p, idx) => `
-        <tr>
-            <td>${idx + 1}</td>
-            <td><strong>${escapeHtml(p.part_no || mo.part_no || "-")}</strong></td>
-            <td>${escapeHtml(p.base_part || mo.base_part || "-")}</td>
-            <td>${escapeHtml(p.size || p.cut_blank || "-")}</td>
-            <td style="text-align:right;"><strong>${Number(p.qty || p.target_qty || p.no_of_parts || 0).toLocaleString("en-IN")}</strong></td>
-            <td style="text-align:right;">${escapeHtml(String(p.blank_qty || p.blanks_per_sheet || "-"))}</td>
-        </tr>
-    `).join("");
+    const partsRowsHtml = parts.map((p, idx) => {
+        const stripQty = Number(p.strip_per_blank_qty || p.strip_qty || 1);
+        const blanksPerSheet = p.blank_qty ?? p.blanks_per_sheet ?? "-";
+        const totalPartQty = Number(p.qty || p.target_qty || p.no_of_parts || 0);
+        return `
+            <tr>
+                <td>${idx + 1}</td>
+                <td><strong>${escapeHtml(p.part_no || mo.part_no || "-")}</strong></td>
+                <td>${escapeHtml(p.base_part || mo.base_part || "-")}</td>
+                <td>${escapeHtml(p.size || p.cut_blank || "-")}</td>
+                <td style="text-align:right;">${escapeHtml(String(blanksPerSheet))}</td>
+                <td style="text-align:right;"><strong>${stripQty}</strong></td>
+                <td style="text-align:right;"><strong>${totalPartQty.toLocaleString("en-IN")}</strong></td>
+            </tr>
+        `;
+    }).join("");
+
+    // Build Parts Stats Cards (replacing the attached-doc placeholder)
+    const planSummary = intelData?.planning_summary || {};
+    const intelParts = Array.isArray(planSummary.parts) && planSummary.parts.length > 0 ? planSummary.parts : null;
+    const rmOnhand = intelData?.rm_stock?.onhand_stock ?? mo.rm_onhand ?? "-";
+
+    let statsCardsHtml = "";
+    if (intelParts && intelParts.length > 1) {
+        statsCardsHtml = `
+            <div class="stats-multi-grid">
+                ${intelParts.map(ip => {
+                    const qtyToProd = Number(ip.base_qty_to_produce ?? ip.qty_to_produce ?? 0);
+                    const moProd = Number(ip.mo_produced ?? ip.parts_produced ?? 0);
+                    const bal = Math.max(0, Number(ip.balance_to_produce ?? ip.remaining_quantity ?? (qtyToProd - moProd)));
+                    return `
+                        <div class="stat-part-box">
+                            <div class="stat-part-title">${escapeHtml(ip.part_no || "-")}</div>
+                            <div class="stat-mini-row">
+                                <div><span>Qty to Produce</span><strong>${qtyToProd.toLocaleString("en-IN")} Nos</strong></div>
+                                <div><span>MO Produced</span><strong>${moProd.toLocaleString("en-IN")} Nos</strong></div>
+                                <div><span>Balance</span><strong>${bal.toLocaleString("en-IN")} Nos</strong></div>
+                            </div>
+                        </div>
+                    `;
+                }).join("")}
+            </div>
+        `;
+    } else {
+        const ip0 = intelParts ? intelParts[0] : {};
+        const qtyToProd = ip0.base_qty_to_produce ?? ip0.qty_to_produce ?? mo.qty_to_produce ?? planSummary.qty_to_produce ?? "-";
+        const moProd = ip0.mo_produced ?? ip0.parts_produced ?? mo.parts_produced ?? planSummary.parts_produced ?? 0;
+        const bal = (qtyToProd !== "-" && qtyToProd !== null && qtyToProd !== undefined)
+            ? Math.max(0, Number(ip0.balance_to_produce ?? ip0.remaining_quantity ?? (Number(qtyToProd) - Number(moProd || 0))))
+            : (mo.remaining_quantity ?? "-");
+
+        statsCardsHtml = `
+            <div class="stats-grid-4">
+                <div class="stat-card sc-blue">
+                    <div class="sc-lbl">RM Sheets (On Hand)</div>
+                    <div class="sc-val">${escapeHtml(String(rmOnhand))} Sheets</div>
+                    <div class="sc-sub">${escapeHtml(mo.rm_erp || "-")}</div>
+                </div>
+                <div class="stat-card sc-amber">
+                    <div class="sc-lbl">Qty to Produce</div>
+                    <div class="sc-val">${qtyToProd !== "-" ? `${Number(qtyToProd).toLocaleString("en-IN")} Nos` : "- Nos"}</div>
+                    <div class="sc-sub">${ip0.mrp_monthly_target ? `Schedule Target: ${Number(ip0.mrp_monthly_target).toLocaleString("en-IN")} Nos` : "MRP Requirement"}</div>
+                </div>
+                <div class="stat-card sc-sky">
+                    <div class="sc-lbl">MO Produced Qty</div>
+                    <div class="sc-val">${Number(moProd || 0).toLocaleString("en-IN")} Nos</div>
+                    <div class="sc-sub">Released App MOs</div>
+                </div>
+                <div class="stat-card sc-green">
+                    <div class="sc-lbl">Balance to Produce</div>
+                    <div class="sc-val">${bal !== "-" ? `${Number(bal).toLocaleString("en-IN")} Nos` : "- Nos"}</div>
+                    <div class="sc-sub">Net Remaining</div>
+                </div>
+            </div>
+        `;
+    }
 
     const trailRowsHtml = (mo.audit_trail || []).map(t => `
         <tr>
@@ -13195,15 +13307,13 @@ function printMoOrder(moOverride = null) {
     `).join("");
 
     const imagesHtml = layoutImages.length > 0
-        ? layoutImages.map(img => `
+        ? `<h2>Cutting Layout Image</h2>` + layoutImages.map(img => `
             <div class="layout-img-box">
                 <div class="layout-img-title">${escapeHtml(img.label)}</div>
                 <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.label)}">
             </div>
         `).join("")
-        : (docUrl
-            ? `<div class="note-box">Attached Layout Document: <strong>${escapeHtml(mo.layout_doc_filename || docUrl)}</strong></div>`
-            : `<div class="note-box">No layout image attached to this Material Order.</div>`);
+        : "";
 
     const printWin = window.open("", "_blank", "width=980,height=780");
     if (!printWin) {
@@ -13232,10 +13342,24 @@ function printMoOrder(moOverride = null) {
     table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
     th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; font-size: 11px; }
     th { background: #f1f5f9; font-weight: 700; }
+    .stats-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; page-break-inside: avoid; }
+    .stat-card { border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; background: #f8fafc; }
+    .sc-blue { border-color: #bfdbfe; background: #eff6ff; }
+    .sc-amber { border-color: #fde68a; background: #fffbeb; }
+    .sc-sky { border-color: #bae6fd; background: #f0f9ff; }
+    .sc-green { border-color: #a7f3d0; background: #ecfdf5; }
+    .sc-lbl { font-size: 10px; font-weight: 700; text-transform: uppercase; color: #475569; }
+    .sc-val { font-size: 15px; font-weight: 800; color: #0f172a; margin: 3px 0 2px 0; }
+    .sc-sub { font-size: 10px; color: #64748b; }
+    .stats-multi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; page-break-inside: avoid; }
+    .stat-part-box { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 10px; background: #f8fafc; }
+    .stat-part-title { font-weight: 800; font-size: 12px; color: #0f172a; margin-bottom: 6px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+    .stat-mini-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .stat-mini-row span { display: block; font-size: 9.5px; color: #64748b; text-transform: uppercase; font-weight: 700; }
+    .stat-mini-row strong { font-size: 12px; color: #0f172a; }
     .layout-img-box { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; text-align: center; margin-bottom: 10px; page-break-inside: avoid; }
     .layout-img-title { font-weight: 700; font-size: 11px; color: #334155; margin-bottom: 8px; text-align: left; }
-    .layout-img-box img { max-width: 100%; max-height: 380px; object-fit: contain; }
-    .note-box { border: 1px dashed #cbd5e1; padding: 10px; border-radius: 6px; color: #475569; margin-bottom: 10px; }
+    .layout-img-box img { max-width: 100%; max-height: 360px; object-fit: contain; }
     .sign-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 24px; page-break-inside: avoid; }
     .sign-box { border-top: 1px solid #475569; padding-top: 6px; font-size: 11px; color: #334155; text-align: center; }
     .no-print { margin-bottom: 12px; text-align: right; }
@@ -13264,13 +13388,15 @@ function printMoOrder(moOverride = null) {
         <div class="meta-card"><div class="lbl">Layout Type</div><div class="val">${isStd ? "Standard" : "Non-Standard"}${mo.layout_name ? ` (${escapeHtml(mo.layout_name)})` : ""}</div></div>
     </div>
 
-    <h2>Manufactured Parts</h2>
+    <h2>Manufactured Parts &amp; Strip / Blank Qty</h2>
     <table>
-        <thead><tr><th>#</th><th>Part Number</th><th>Base Part</th><th>Blank Size</th><th style="text-align:right;">Qty</th><th style="text-align:right;">Blanks/Sheet</th></tr></thead>
+        <thead><tr><th>#</th><th>Part Number</th><th>Base Part</th><th>Blank Size</th><th style="text-align:right;">Blanks / Sheet</th><th style="text-align:right;">Strip / Blank</th><th style="text-align:right;">Total Qty (Parts)</th></tr></thead>
         <tbody>${partsRowsHtml}</tbody>
     </table>
 
-    <h2>Cutting Layout Image</h2>
+    <h2>Parts Production &amp; MRP Stats</h2>
+    ${statsCardsHtml}
+
     ${imagesHtml}
 
     ${trailRowsHtml ? `
