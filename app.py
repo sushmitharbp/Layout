@@ -1650,7 +1650,29 @@ def get_mo_summary():
             return nums[0], nums[1], nums[2]
         return None
 
-    def _get_part_blank_weight(part_no, mo_rec=None):
+    part_wt_cache = {}
+
+    def _get_part_blank_weight(part_no, mo_rec=None, item_rec=None):
+        cache_key = (str(part_no or "").strip().upper(), str((item_rec or {}).get("part_size") or (item_rec or {}).get("blank_size") or ""))
+        if cache_key in part_wt_cache and part_wt_cache[cache_key] > 0:
+            return part_wt_cache[cache_key]
+
+        t = l = w = 0.0
+        if isinstance(item_rec, dict):
+            t = float(item_rec.get("thickness") or 0)
+            l = float(item_rec.get("length") or 0)
+            w = float(item_rec.get("width") or 0)
+            bs_item = item_rec.get("blank_size") or item_rec.get("part_size")
+            if isinstance(bs_item, dict):
+                t = t or float(bs_item.get("thickness") or 0)
+                l = l or float(bs_item.get("length") or 0)
+                w = w or float(bs_item.get("width") or 0)
+            elif isinstance(bs_item, str) and (not l or not w):
+                nums = [float(x) for x in re.findall(r'[\d.]+', bs_item)]
+                if len(nums) >= 2:
+                    l = l or nums[0]
+                    w = w or nums[1]
+
         p_info = None
         if part_no:
             p_info = PARTS.get(part_no)
@@ -1658,11 +1680,10 @@ def get_mo_summary():
                 nk = normalize_key(part_no)
                 if nk in NORM_PARTS:
                     p_info = PARTS.get(NORM_PARTS[nk])
-        t = l = w = 0.0
         if p_info:
-            t = float(p_info.get("thickness") or 0)
-            l = float(p_info.get("length") or 0)
-            w = float(p_info.get("width") or 0)
+            t = t or float(p_info.get("thickness") or 0)
+            l = l or float(p_info.get("length") or 0)
+            w = w or float(p_info.get("width") or 0)
             if (not t or not l or not w) and p_info.get("records"):
                 r0 = p_info["records"][0]
                 p1 = r0.get("part1") or {}
@@ -1670,11 +1691,28 @@ def get_mo_summary():
                 t = t or float(bs.get("thickness") or r0.get("thickness") or 0)
                 l = l or float(bs.get("length") or 0)
                 w = w or float(bs.get("width") or 0)
-        if (not t or not l or not w) and mo_rec:
-            t = t or float(mo_rec.get("thickness") or 0)
-            # Only use mo length/width if they look like blank dims (not raw sheet 2500x1250)
+
+        if (not t or not l or not w) and part_no:
+            try:
+                db_p = clean_db.get_part(part_no, company_id=company_id)
+                if db_p:
+                    t = t or float(db_p.get("thickness") or 0)
+                    l = l or float(db_p.get("length") or 0)
+                    w = w or float(db_p.get("width") or 0)
+                    if (not l or not w) and db_p.get("part_size"):
+                        nums = [float(x) for x in re.findall(r'[\d.]+', str(db_p.get("part_size")))]
+                        if len(nums) >= 2:
+                            l = l or nums[0]
+                            w = w or nums[1]
+            except Exception:
+                pass
+
+        if not t and mo_rec:
+            t = float(mo_rec.get("thickness") or 0)
         if t > 0 and l > 0 and w > 0:
-            return t * l * w * STEEL_DENSITY
+            wt = t * l * w * STEEL_DENSITY
+            part_wt_cache[cache_key] = wt
+            return wt
         return 0.0
 
     rows = []
@@ -1723,13 +1761,16 @@ def get_mo_summary():
 
         rm_weight_kg = round(wt_per_sheet * sheets_used, 2)
 
-        # Extract parts & respective quantities produced in this MO
+        # Extract parts & respective quantities produced in this MO (main part + all sub-parts)
         parts_list = []
+        cs_dict = mo.get("constraints_status") if isinstance(mo.get("constraints_status"), dict) else {}
         raw_parts = (
             mo.get("parts_list")
             or mo.get("parts_payload")
-            or (mo.get("constraints_status") or {}).get("parts_list")
+            or cs_dict.get("parts_list")
+            or cs_dict.get("parts")
             or mo.get("parts")
+            or mo.get("parts_produced")
         )
         if isinstance(raw_parts, str):
             try:
@@ -1737,22 +1778,41 @@ def get_mo_summary():
             except Exception:
                 raw_parts = None
 
+        if not isinstance(raw_parts, list) or len(raw_parts) == 0:
+            slot_parts = [mo.get(k) for k in ("part1", "part2", "part3", "part4") if isinstance(mo.get(k), dict)]
+            if slot_parts:
+                raw_parts = slot_parts
+
+        raw_item_map = []
         if isinstance(raw_parts, list) and len(raw_parts) > 0:
             for item in raw_parts:
                 if isinstance(item, dict):
-                    p_no = item.get("part_no") or item.get("child_part_no") or mo.get("part_no") or "-"
-                    p_qty = float(item.get("qty") or item.get("target_qty") or item.get("qty_produced") or item.get("parts_qty") or 0)
+                    p_no = item.get("part_no") or item.get("child_part_no") or item.get("base_part") or mo.get("part_no") or "-"
+                    p_qty = float(
+                        item.get("qty")
+                        or item.get("target_qty")
+                        or item.get("qty_produced")
+                        or item.get("parts_qty")
+                        or item.get("no_of_parts")
+                        or item.get("blank_qty")
+                        or item.get("total_qty")
+                        or 0
+                    )
                     if p_no and p_no != "-":
-                        parts_list.append({"part_no": p_no, "qty": p_qty})
+                        p_entry = {"part_no": p_no, "qty": p_qty}
+                        parts_list.append(p_entry)
+                        raw_item_map.append((p_entry, item))
         if not parts_list:
             main_part = mo.get("part_no") or mo.get("base_part") or "-"
             main_qty = float(mo.get("target_qty") or mo.get("parts_produced") or mo.get("parts_qty") or 0)
-            parts_list.append({"part_no": main_part, "qty": main_qty})
+            p_entry = {"part_no": main_part, "qty": main_qty}
+            parts_list.append(p_entry)
+            raw_item_map.append((p_entry, None))
 
-        # Compute Part Weight
+        # Compute Part Weight across all main + sub-parts
         calc_part_wt = 0.0
-        for p_item in parts_list:
-            unit_wt = _get_part_blank_weight(p_item["part_no"], mo)
+        for p_item, item_rec in raw_item_map:
+            unit_wt = _get_part_blank_weight(p_item["part_no"], mo, item_rec=item_rec)
             p_item_wt = round(unit_wt * p_item["qty"], 2) if unit_wt > 0 and p_item["qty"] > 0 else 0.0
             p_item["part_weight_kg"] = p_item_wt
             calc_part_wt += p_item_wt
