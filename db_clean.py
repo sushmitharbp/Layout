@@ -547,7 +547,7 @@ def get_produced_qty_from_app_mo(part_no, company_id=None):
         for mo in mos:
             mo_status = str(mo.get("status", "")).upper()
             mo_stage = str(mo.get("current_stage", "")).upper()
-            if "REJECTED" in mo_status:
+            if "REJECTED" in mo_status or "CANCELLED" in mo_status:
                 continue
             if mo_status not in ("RELEASED_TO_ERP", "RELEASED", "COMPLETED") and mo_stage != "COMPLETED":
                 continue

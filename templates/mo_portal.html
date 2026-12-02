@@ -233,6 +233,7 @@
                         <button class="mo-tab-btn" data-tab="pending" onclick="filterByTab('pending')">Pending Approval</button>
                         <button class="mo-tab-btn" data-tab="released" onclick="filterByTab('released')">Released</button>
                         <button class="mo-tab-btn" data-tab="rejected" onclick="filterByTab('rejected')">Rejected</button>
+                        <button class="mo-tab-btn" data-tab="cancelled" onclick="filterByTab('cancelled')">Cancelled</button>
                     </div>
 
                     <div class="mo-toolbar-actions">
@@ -268,6 +269,7 @@
                                     <option value="PENDING_ERP">Pending ERP</option>
                                     <option value="RELEASED_TO_ERP">Released to ERP</option>
                                     <option value="REJECTED">Rejected</option>
+                                    <option value="CANCELLED">Cancelled</option>
                                 </select>
                                 <i class="fa-solid fa-chevron-down select-chevron"></i>
                             </div>
@@ -1362,6 +1364,9 @@
                 <!-- Stepper Pipeline -->
                 <div class="stepper-wrap" id="stepperWrap"></div>
 
+                <!-- Shearing Edit / Shearing & ERP Cancel Actions Bar -->
+                <div id="reviewShearingErpActions" style="display: none; margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; background: #f8fafc; border: 1px solid #e2e8f0; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;"></div>
+
                 <!-- Rejection Alert Banner (dynamically rendered when MO is REJECTED) -->
                 <div id="rejectionAlertContainer"></div>
 
@@ -1770,7 +1775,7 @@
         <div class="mo-modal-dialog" style="max-width: 760px;">
             <div class="mo-modal-header" style="background: linear-gradient(135deg, #1e293b, #0f172a); color: #fff;">
                 <div>
-                    <h3 style="color: #fff;"><i class="fa-solid fa-pen-to-square" style="color: #f59e0b;"></i> Edit &amp; Resubmit Material Order</h3>
+                    <h3 style="color: #fff;" id="editResubmitModalTitle"><i class="fa-solid fa-pen-to-square" style="color: #f59e0b;"></i> Edit &amp; Resubmit Material Order</h3>
                     <p style="color: #94a3b8;" id="resubmitMoSubtitle">Revise order parameters to resolve rejection and re-route into approval workflow</p>
                 </div>
                 <button class="modal-close-btn" onclick="closeEditResubmitModal()" style="color: #fff;"><i class="fa-solid fa-xmark"></i></button>
@@ -1778,11 +1783,12 @@
 
             <form id="editResubmitForm" onsubmit="submitResubmitMo(event)" enctype="multipart/form-data">
                 <div class="mo-modal-body" style="gap: 16px;">
-                    <!-- Hidden MO Number -->
+                    <!-- Hidden MO Number & Mode -->
                     <input type="hidden" id="resubmitMoNumber" name="mo_number">
+                    <input type="hidden" id="resubmitModalMode" value="resubmit">
 
                     <!-- Rejection Alert Callout -->
-                    <div class="rejection-alert-card" style="margin-bottom: 0;">
+                    <div class="rejection-alert-card" id="resubmitRejectionBanner" style="margin-bottom: 0;">
                         <div class="rejection-alert-header">
                             <i class="fa-solid fa-triangle-exclamation"></i>
                             <span id="resubmitRejectedByText">Rejected by Approver</span>
@@ -1856,7 +1862,7 @@
 
                     <!-- Revision Notes -->
                     <div class="form-group">
-                        <label for="resubmitRevisionNotes">Revision Notes / Corrections Made <span class="required">*</span>:</label>
+                        <label for="resubmitRevisionNotes" id="resubmitRevisionNotesLabel">Revision Notes / Corrections Made <span class="required">*</span>:</label>
                         <input type="text" id="resubmitRevisionNotes" name="revision_notes" required placeholder="Explain corrections made to resolve rejection (e.g. Adjusted sheet quantity, attached revised nesting drawing)...">
                     </div>
                 </div>
@@ -2644,7 +2650,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
     <!-- Scripts -->
-    <script src="/static/mo_app.js?v=160"></script>
+    <script src="/static/mo_app.js?v=161"></script>
     <script src="/static/mo_chat_widget.js?v=3"></script>
 </body>
 

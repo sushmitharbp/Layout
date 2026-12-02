@@ -2419,59 +2419,56 @@ class MOWorkflowEngine:
 
         return mo, None
 
-    def resubmit_mo(self, mo_number, form_data, role="shearing"):
-        """
-        Allows Shearing team to edit and resubmit a rejected Material Order.
-        Re-evaluates workflow path and routes to the appropriate stage until final approval.
-        """
-        if role != "shearing":
-            return None, "Unauthorized: Only the Shearing Production team can revise and resubmit Material Orders."
-
-        mo = self.get_mo(mo_number)
-        if not mo:
-            return None, "Material Order not found."
-
-        now_iso = datetime.utcnow().isoformat() + "Z"
-        audit_trail = mo.get("audit_trail") or []
-
-        # Check if it's an End Bit MO
-        cs = mo.get("constraints_status") or {}
-        if isinstance(cs, str):
+    def _has_any_approval(self, mo):
+        """Returns True if any approver has already approved/released this MO since creation or last resubmission."""
+        if not isinstance(mo, dict):
+            return False
+        status = str(mo.get("status") or "").upper()
+        stage = str(mo.get("current_stage") or "").upper()
+        if status in ("RELEASED_TO_ERP", "RELEASED", "COMPLETED") or stage == "COMPLETED":
+            return True
+        trail = mo.get("audit_trail") or []
+        if isinstance(trail, str):
             try:
-                cs = json.loads(cs)
+                trail = json.loads(trail)
             except Exception:
-                cs = {}
+                trail = []
+        approved_after_reset = False
+        for entry in (trail if isinstance(trail, list) else []):
+            if not isinstance(entry, dict):
+                continue
+            act = str(entry.get("action") or "").upper()
+            if act in ("CREATED", "CREATED_FROM_ENDBIT", "RESUBMITTED"):
+                approved_after_reset = False
+            elif act in ("APPROVED", "RELEASED_TO_ERP"):
+                approved_after_reset = True
+        return approved_after_reset
 
-        is_endbit = bool(
-            cs.get("is_endbit_mo") or
-            cs.get("endbit_id") or
-            "ENDBIT" in str(mo.get("rm_erp", "")).upper() or
-            (mo.get("workflow_path") == "DIRECT_ERP" and "End Bit" in str(mo.get("layout_name", "")))
-        )
-
-        # Update target_qty
+    def _apply_mo_form_updates(self, mo, form_data):
+        """Apply editable MO fields from form_data onto mo dict and keep parts_produced in sync."""
         if "target_qty" in form_data and str(form_data["target_qty"]).strip():
             try:
-                mo["target_qty"] = int(float(form_data["target_qty"]))
+                new_qty = int(float(form_data["target_qty"]))
+                mo["target_qty"] = new_qty
+                parts_list = mo.get("parts") or mo.get("parts_produced")
+                if isinstance(parts_list, list) and len(parts_list) == 1 and isinstance(parts_list[0], dict):
+                    parts_list[0]["target_qty"] = new_qty
+                    parts_list[0]["qty"] = new_qty
             except (ValueError, TypeError):
                 pass
 
-        # Update sheets_required
         if "sheets_required" in form_data and str(form_data["sheets_required"]).strip():
             try:
                 mo["sheets_required"] = float(form_data["sheets_required"])
             except (ValueError, TypeError):
                 pass
 
-        # Update rm_erp
         if form_data.get("rm_erp"):
             mo["rm_erp"] = str(form_data["rm_erp"]).strip()
 
-        # Update grade
         if form_data.get("grade"):
             mo["grade"] = str(form_data["grade"]).strip()
 
-        # Update thickness, length, width
         for dim_field in ["thickness", "length", "width"]:
             if dim_field in form_data and str(form_data[dim_field]).strip():
                 try:
@@ -2479,7 +2476,6 @@ class MOWorkflowEngine:
                 except (ValueError, TypeError):
                     pass
 
-        # Update yield_pct
         if "yield_pct" in form_data and form_data["yield_pct"] is not None and str(form_data["yield_pct"]).strip():
             try:
                 mo["yield_pct"] = float(str(form_data["yield_pct"]).replace("%", "").strip())
@@ -2494,7 +2490,12 @@ class MOWorkflowEngine:
         if form_data.get("layout_doc_filename"):
             mo["layout_doc_filename"] = str(form_data["layout_doc_filename"]).strip()
 
-        # Update constraints metadata if supplied
+        cs = mo.get("constraints_status") or {}
+        if isinstance(cs, str):
+            try:
+                cs = json.loads(cs)
+            except Exception:
+                cs = {}
         if form_data.get("constraints_status"):
             new_cs = form_data["constraints_status"]
             if isinstance(new_cs, str):
@@ -2505,6 +2506,151 @@ class MOWorkflowEngine:
             if isinstance(new_cs, dict):
                 cs.update(new_cs)
                 mo["constraints_status"] = cs
+        return cs
+
+    def edit_mo(self, mo_number, form_data, role="shearing"):
+        """Allows Shearing team to edit an MO after creation until any approval has been given."""
+        if role != "shearing":
+            return None, "Unauthorized: Only the Shearing Production team can edit Material Orders."
+
+        mo = self.get_mo(mo_number)
+        if not mo:
+            return None, "Material Order not found."
+
+        status = str(mo.get("status") or "").upper()
+        stage = str(mo.get("current_stage") or "").upper()
+        if status in ("RELEASED_TO_ERP", "RELEASED", "COMPLETED") or stage == "COMPLETED":
+            return None, "Cannot edit: Material Order is already released to ERP."
+        if status == "CANCELLED":
+            return None, "Cannot edit: Material Order has been cancelled."
+        if status == "REJECTED":
+            return None, "Material Order is rejected; please use Revise & Resubmit."
+        if self._has_any_approval(mo):
+            return None, "Cannot edit: Material Order has already received an approval."
+
+        now_iso = datetime.utcnow().isoformat() + "Z"
+        audit_trail = mo.get("audit_trail") or []
+        cs = self._apply_mo_form_updates(mo, form_data)
+
+        is_endbit = bool(
+            cs.get("is_endbit_mo") or
+            cs.get("endbit_id") or
+            "ENDBIT" in str(mo.get("rm_erp", "")).upper() or
+            (mo.get("workflow_path") == "DIRECT_ERP" and "End Bit" in str(mo.get("layout_name", "")))
+        )
+
+        edit_remarks = form_data.get("revision_notes") or form_data.get("notes") or "MO edited by Shearing team before approval."
+
+        if is_endbit:
+            routing = {
+                "path": "DIRECT_ERP",
+                "first_stage": "ERP",
+                "status": "PENDING_ERP",
+                "description": "End Bit MO fast-tracked directly to ERP Approval."
+            }
+        else:
+            is_std = bool(mo.get("is_standard_layout", True))
+            if "is_standard_layout" in form_data:
+                is_std = bool(form_data["is_standard_layout"])
+                mo["is_standard_layout"] = is_std
+            constraints_satisfied = bool(cs.get("all_satisfied", True))
+            edit_yield = form_data.get("yield_pct") if "yield_pct" in form_data else mo.get("yield_pct")
+            routing = self.evaluate_workflow_path(is_std, constraints_satisfied, yield_pct=edit_yield)
+
+        audit_trail.append({
+            "action": "EDITED",
+            "actor_role": "shearing",
+            "actor_name": ROLES.get("shearing", {}).get("name", "Shearing"),
+            "timestamp": now_iso,
+            "stage": routing["first_stage"],
+            "remarks": edit_remarks
+        })
+
+        mo["workflow_path"] = routing["path"]
+        mo["current_stage"] = routing["first_stage"]
+        mo["status"] = routing["status"]
+        mo["remarks"] = edit_remarks
+        mo["updated_at"] = now_iso
+        mo["audit_trail"] = audit_trail
+
+        self._update_mo(mo)
+        return mo, None
+
+    def cancel_mo(self, mo_number, role, reason=""):
+        """Allows Shearing or ERP team to cancel an unnecessary MO before it is released to ERP."""
+        if role not in ("shearing", "erp"):
+            return None, "Unauthorized: Only Shearing or ERP teams can cancel Material Orders."
+
+        mo = self.get_mo(mo_number)
+        if not mo:
+            return None, "Material Order not found."
+
+        status = str(mo.get("status") or "").upper()
+        stage = str(mo.get("current_stage") or "").upper()
+        if status in ("RELEASED_TO_ERP", "RELEASED", "COMPLETED") or stage == "COMPLETED":
+            return None, "Cannot cancel: Material Order has already been released to ERP."
+        if status == "CANCELLED":
+            return None, "Material Order is already cancelled."
+
+        now_iso = datetime.utcnow().isoformat() + "Z"
+        audit_trail = mo.get("audit_trail") or []
+        role_label = ROLES.get(role, {}).get("name", role.upper())
+        clean_reason = (reason or "").strip() or f"Material Order cancelled by {role_label}."
+
+        audit_trail.append({
+            "action": "CANCELLED",
+            "actor_role": role,
+            "actor_name": role_label,
+            "timestamp": now_iso,
+            "stage": stage or "CANCELLED",
+            "remarks": clean_reason
+        })
+
+        prev_stage = stage
+        mo["current_stage"] = "CANCELLED"
+        mo["status"] = "CANCELLED"
+        mo["updated_at"] = now_iso
+        mo["audit_trail"] = audit_trail
+
+        self._update_mo(mo)
+
+        target_role = "shearing" if role == "erp" else (prev_stage.lower() if prev_stage in ("KRYSALIS", "PURCHASE", "ERP") else "erp")
+        self.notification_engine.create_notification(
+            target_role=target_role,
+            notif_type="MO_CANCELLED",
+            mo_number=mo_number,
+            title=f"🚫 MO {mo_number} Cancelled by {role_label}",
+            message=f"Material Order {mo_number} ({mo.get('part_no','')}) was cancelled by {role_label}. Reason: '{clean_reason}'.",
+            sender_role=role,
+            sender_name=role_label,
+            priority="normal",
+            extra_data={"part_no": mo.get("part_no"), "reason": clean_reason}
+        )
+
+        return mo, None
+
+    def resubmit_mo(self, mo_number, form_data, role="shearing"):
+        """
+        Allows Shearing team to edit and resubmit a rejected Material Order.
+        Re-evaluates workflow path and routes to the appropriate stage until final approval.
+        """
+        if role != "shearing":
+            return None, "Unauthorized: Only the Shearing Production team can revise and resubmit Material Orders."
+
+        mo = self.get_mo(mo_number)
+        if not mo:
+            return None, "Material Order not found."
+
+        now_iso = datetime.utcnow().isoformat() + "Z"
+        audit_trail = mo.get("audit_trail") or []
+        cs = self._apply_mo_form_updates(mo, form_data)
+
+        is_endbit = bool(
+            cs.get("is_endbit_mo") or
+            cs.get("endbit_id") or
+            "ENDBIT" in str(mo.get("rm_erp", "")).upper() or
+            (mo.get("workflow_path") == "DIRECT_ERP" and "End Bit" in str(mo.get("layout_name", "")))
+        )
 
         # Re-evaluate routing
         revision_remarks = form_data.get("revision_notes") or form_data.get("notes") or "MO revised and resubmitted by Shearing team."
@@ -2567,11 +2713,12 @@ class MOWorkflowEngine:
         mos = self.list_mos(company_id=company_id)
         return {
             "total_mos": len(mos),
-            "pending_krysalis": sum(1 for m in mos if m.get("current_stage") == "KRYSALIS"),
-            "pending_purchase": sum(1 for m in mos if m.get("current_stage") == "PURCHASE"),
-            "pending_erp": sum(1 for m in mos if m.get("current_stage") == "ERP"),
+            "pending_krysalis": sum(1 for m in mos if m.get("current_stage") == "KRYSALIS" and m.get("status") not in ("REJECTED", "CANCELLED")),
+            "pending_purchase": sum(1 for m in mos if m.get("current_stage") == "PURCHASE" and m.get("status") not in ("REJECTED", "CANCELLED")),
+            "pending_erp": sum(1 for m in mos if m.get("current_stage") == "ERP" and m.get("status") not in ("REJECTED", "CANCELLED")),
             "released_to_erp": sum(1 for m in mos if m.get("status") == "RELEASED_TO_ERP"),
-            "rejected": sum(1 for m in mos if m.get("status") == "REJECTED")
+            "rejected": sum(1 for m in mos if m.get("status") == "REJECTED"),
+            "cancelled": sum(1 for m in mos if m.get("status") == "CANCELLED")
         }
 
     def _load_local(self):
@@ -2610,6 +2757,20 @@ class MOWorkflowEngine:
                     "audit_trail": mo.get("audit_trail", []),
                     "updated_at": datetime.utcnow().isoformat()
                 }
+                if mo.get("rm_erp") or mo.get("rm_code"):
+                    patch_payload["rm_code"] = mo.get("rm_erp") or mo.get("rm_code")
+                if mo.get("sheets_required") is not None or mo.get("no_of_rm_sheets") is not None:
+                    patch_payload["no_of_rm_sheets"] = float(mo.get("sheets_required") if mo.get("sheets_required") is not None else mo.get("no_of_rm_sheets") or 0)
+                if mo.get("target_qty") is not None or mo.get("parts_qty") is not None:
+                    patch_payload["parts_qty"] = float(mo.get("target_qty") if mo.get("target_qty") is not None else mo.get("parts_qty") or 0)
+                if mo.get("parts_produced") is not None or mo.get("parts") is not None:
+                    patch_payload["parts_produced"] = mo.get("parts_produced") if mo.get("parts_produced") is not None else mo.get("parts")
+                if mo.get("yield_pct") is not None:
+                    patch_payload["yield_pct"] = float(mo.get("yield_pct") or 0)
+                if mo.get("workflow_path"):
+                    patch_payload["workflow_path"] = mo.get("workflow_path")
+                if mo.get("remarks") or mo.get("notes"):
+                    patch_payload["remarks"] = mo.get("remarks") or mo.get("notes")
                 res = self.session.patch(
                     url, 
                     headers={**self._get_supabase_headers(), "Prefer": "return=representation"}, 

@@ -445,11 +445,11 @@ function renderOrders() {
             filtered = filtered.filter(o => o.status === "REJECTED");
         } else {
             const roleStage = ROLE_CONFIGS[currentRole]?.stage;
-            filtered = roleStage ? filtered.filter(o => o.current_stage === roleStage && o.status !== "REJECTED") : [];
+            filtered = roleStage ? filtered.filter(o => o.current_stage === roleStage && o.status !== "REJECTED" && o.status !== "CANCELLED") : [];
         }
     } else if (currentFilter === "pending") {
         if (currentRole === "purchase") {
-            filtered = filtered.filter(o => o.current_stage === "PURCHASE" && o.status !== "REJECTED");
+            filtered = filtered.filter(o => o.current_stage === "PURCHASE" && o.status !== "REJECTED" && o.status !== "CANCELLED");
         } else {
             filtered = filtered.filter(o => o.status && o.status.startsWith("PENDING_"));
         }
@@ -457,6 +457,8 @@ function renderOrders() {
         filtered = filtered.filter(o => o.status === "RELEASED_TO_ERP" || o.status === "RELEASED");
     } else if (currentFilter === "rejected") {
         filtered = filtered.filter(o => o.status === "REJECTED");
+    } else if (currentFilter === "cancelled") {
+        filtered = filtered.filter(o => o.status === "CANCELLED");
     }
 
     // 2. Search filter
@@ -532,6 +534,9 @@ function renderOrders() {
         } else if (mo.status === "REJECTED") {
             statusClass = "rejected";
             statusLabel = "Rejected";
+        } else if (mo.status === "CANCELLED") {
+            statusClass = "rejected";
+            statusLabel = "Cancelled";
         }
 
         // Stepper visual summary
@@ -553,14 +558,17 @@ function renderOrders() {
         } else if (currentRole === "purchase") {
             const isEb = Boolean(mo.is_endbit || mo.is_end_bit || mo.is_endbit_mo);
             const requiresPurchase = Boolean(mo.workflow_path && mo.workflow_path.includes("PURCHASE"));
-            if (!isEb && requiresPurchase && mo.current_stage === "PURCHASE" && mo.status !== "REJECTED") {
+            if (!isEb && requiresPurchase && mo.current_stage === "PURCHASE" && mo.status !== "REJECTED" && mo.status !== "CANCELLED") {
                 actionBtnText = '<i class="fa-solid fa-stamp"></i> Review & Action';
                 actionBtnClass = 'btn-primary';
             }
-        } else if (ROLE_CONFIGS[currentRole]?.stage === mo.current_stage && mo.status !== "REJECTED") {
+        } else if (ROLE_CONFIGS[currentRole]?.stage === mo.current_stage && mo.status !== "REJECTED" && mo.status !== "CANCELLED") {
             actionBtnText = '<i class="fa-solid fa-stamp"></i> Review & Action';
             actionBtnClass = 'btn-primary';
         }
+
+        const showEditBtn = canShearingEditMo(mo);
+        const showCancelBtn = canCancelMo(mo);
 
         return `
             <tr>
@@ -588,10 +596,22 @@ function renderOrders() {
                 <td>${routeHtml}</td>
                 <td><strong>${escapeHtml(mo.current_stage || "Completed")}</strong></td>
                 <td><span class="status-badge ${statusClass}">${statusLabel}</span></td>
-                <td style="text-align: right;">
-                    <button class="btn ${actionBtnClass}" onclick="openReviewModal('${escapeHtml(mo.mo_number)}')">
-                        ${actionBtnText}
-                    </button>
+                <td style="text-align: right; white-space: nowrap;">
+                    <div style="display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end;">
+                        ${showEditBtn ? `
+                            <button class="btn btn-warning btn-sm" onclick="openEditMoModal('${escapeHtml(mo.mo_number)}')" title="Edit MO before approval" style="background: #f59e0b; border-color: #d97706; color: #fff;">
+                                <i class="fa-solid fa-pen-to-square"></i> Edit
+                            </button>
+                        ` : ''}
+                        ${showCancelBtn ? `
+                            <button class="btn btn-danger btn-sm" onclick="cancelMoOrder('${escapeHtml(mo.mo_number)}')" title="Cancel unnecessary MO" style="background: #ef4444; border-color: #dc2626; color: #fff;">
+                                <i class="fa-solid fa-ban"></i> Cancel
+                            </button>
+                        ` : ''}
+                        <button class="btn ${actionBtnClass}" onclick="openReviewModal('${escapeHtml(mo.mo_number)}')">
+                            ${actionBtnText}
+                        </button>
+                    </div>
                 </td>
             </tr>
         `;
@@ -3828,6 +3848,37 @@ function renderReviewModal(mo) {
     // Render Stepper (flow kept as it is)
     renderStepper(mo);
 
+    // Render Shearing Edit (before any approval) & Shearing/ERP Cancel actions bar
+    const shErpBar = document.getElementById("reviewShearingErpActions");
+    if (shErpBar) {
+        const allowEdit = canShearingEditMo(mo);
+        const allowCancel = canCancelMo(mo);
+        if (allowEdit || allowCancel) {
+            shErpBar.style.display = "flex";
+            shErpBar.innerHTML = `
+                <div style="font-size: 0.82rem; color: #475569; font-weight: 600;">
+                    <i class="fa-solid fa-sliders" style="color: #0284c7;"></i>
+                    ${allowEdit ? "No approval recorded yet — Shearing can edit or cancel this MO." : "You can cancel this MO if it is unnecessary before ERP release."}
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    ${allowEdit ? `
+                        <button type="button" class="btn btn-warning btn-sm" onclick="openEditMoModal('${escapeHtml(mo.mo_number)}')" style="background: #f59e0b; border-color: #d97706; color: #fff; font-weight: 700;">
+                            <i class="fa-solid fa-pen-to-square"></i> Edit MO
+                        </button>
+                    ` : ''}
+                    ${allowCancel ? `
+                        <button type="button" class="btn btn-danger btn-sm" onclick="cancelMoOrder('${escapeHtml(mo.mo_number)}')" style="background: #ef4444; border-color: #dc2626; color: #fff; font-weight: 700;">
+                            <i class="fa-solid fa-ban"></i> Cancel MO
+                        </button>
+                    ` : ''}
+                </div>
+            `;
+        } else {
+            shErpBar.style.display = "none";
+            shErpBar.innerHTML = "";
+        }
+    }
+
     // Render Rejection Alert Banner if MO is rejected
     const alertContainer = document.getElementById("rejectionAlertContainer");
     if (alertContainer) {
@@ -3994,9 +4045,9 @@ function renderReviewModal(mo) {
     if (currentRole === "purchase") {
         const isEb = Boolean(mo.is_endbit || mo.is_end_bit || mo.is_endbit_mo || (mo.source_endbit_ids && mo.source_endbit_ids.length > 0));
         const requiresPurchase = Boolean(mo.workflow_path && mo.workflow_path.includes("PURCHASE"));
-        canAction = !isEb && requiresPurchase && mo.current_stage === "PURCHASE" && mo.status !== "REJECTED";
+        canAction = !isEb && requiresPurchase && mo.current_stage === "PURCHASE" && mo.status !== "REJECTED" && mo.status !== "CANCELLED";
     } else {
-        canAction = ROLE_CONFIGS[currentRole]?.stage === mo.current_stage && mo.status !== "REJECTED";
+        canAction = ROLE_CONFIGS[currentRole]?.stage === mo.current_stage && mo.status !== "REJECTED" && mo.status !== "CANCELLED";
     }
     const btnExecute = document.getElementById("btnExecuteDirect");
     const btnApprove = document.getElementById("btnApproveAdvance");
@@ -4075,7 +4126,7 @@ function renderStepper(mo) {
 
     const currentStage = (mo.current_stage || "").toLowerCase();
     const isCompleted = mo.status === "RELEASED_TO_ERP";
-    const isRejected = mo.status === "REJECTED";
+    const isRejected = mo.status === "REJECTED" || mo.status === "CANCELLED";
 
     let passedCurrent = false;
 
@@ -10771,9 +10822,49 @@ window.onEbFileSelected = onEbFileSelected;
    REVISION & RESUBMISSION OF REJECTED MOS (SHEARING TEAM)
    ========================================================================= */
 
-function openEditResubmitModal(moNumber) {
+function hasMoAnyApproval(mo) {
+    if (!mo) return false;
+    const st = String(mo.status || "").toUpperCase();
+    const sg = String(mo.current_stage || "").toUpperCase();
+    if (st === "RELEASED_TO_ERP" || st === "RELEASED" || st === "COMPLETED" || sg === "COMPLETED") return true;
+    const trail = Array.isArray(mo.audit_trail) ? mo.audit_trail : [];
+    let approvedAfterReset = false;
+    for (const entry of trail) {
+        if (!entry || typeof entry !== "object") continue;
+        const act = String(entry.action || "").toUpperCase();
+        if (act === "CREATED" || act === "CREATED_FROM_ENDBIT" || act === "RESUBMITTED") {
+            approvedAfterReset = false;
+        } else if (act === "APPROVED" || act === "RELEASED_TO_ERP") {
+            approvedAfterReset = true;
+        }
+    }
+    return approvedAfterReset;
+}
+
+function canShearingEditMo(mo) {
+    if (currentRole !== "shearing" || !mo) return false;
+    const st = String(mo.status || "").toUpperCase();
+    const sg = String(mo.current_stage || "").toUpperCase();
+    if (["RELEASED_TO_ERP", "RELEASED", "COMPLETED", "CANCELLED", "REJECTED"].includes(st) || sg === "COMPLETED") {
+        return false;
+    }
+    return !hasMoAnyApproval(mo);
+}
+
+function canCancelMo(mo) {
+    if ((currentRole !== "shearing" && currentRole !== "erp") || !mo) return false;
+    const st = String(mo.status || "").toUpperCase();
+    const sg = String(mo.current_stage || "").toUpperCase();
+    return !["RELEASED_TO_ERP", "RELEASED", "COMPLETED", "CANCELLED"].includes(st) && sg !== "COMPLETED";
+}
+
+function openEditMoModal(moNumber) {
+    return openEditResubmitModal(moNumber, "edit");
+}
+
+function openEditResubmitModal(moNumber, mode = "resubmit") {
     if (currentRole !== "shearing") {
-        alert("Access Restricted: Only the Shearing Production team can edit and resubmit Material Orders.");
+        alert("Access Restricted: Only the Shearing Production team can edit Material Orders.");
         return;
     }
 
@@ -10783,22 +10874,50 @@ function openEditResubmitModal(moNumber) {
         return;
     }
 
+    const isEditMode = mode === "edit";
+    if (isEditMode && !canShearingEditMo(mo)) {
+        alert("This Material Order can no longer be edited because it has already received an approval or is no longer pending.");
+        return;
+    }
+
     const modal = document.getElementById("editResubmitModal");
     if (!modal) return;
 
-    // Populate Rejection Details
-    const rejectEntry = (mo.audit_trail || []).slice().reverse().find(t => t.action === "REJECTED");
-    const rejector = rejectEntry ? (rejectEntry.actor_name || rejectEntry.actor_role) : "Approving Department";
-    const rejectRemarks = rejectEntry?.remarks || "Order was rejected. Please revise parameters and re-submit.";
+    const modeInput = document.getElementById("resubmitModalMode");
+    if (modeInput) modeInput.value = isEditMode ? "edit" : "resubmit";
 
-    const byEl = document.getElementById("resubmitRejectedByText");
-    const reasonEl = document.getElementById("resubmitRejectionReasonText");
-    if (byEl) byEl.textContent = `Rejected by ${rejector}`;
-    if (reasonEl) reasonEl.textContent = `"${rejectRemarks}"`;
+    const titleEl = document.getElementById("editResubmitModalTitle");
+    const subEl = document.getElementById("resubmitMoSubtitle");
+    const rejBanner = document.getElementById("resubmitRejectionBanner");
+    const notesLabel = document.getElementById("resubmitRevisionNotesLabel");
+    const submitBtn = document.getElementById("btnSubmitResubmitMo");
+
+    if (isEditMode) {
+        if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-pen-to-square" style="color: #f59e0b;"></i> Edit Material Order`;
+        if (subEl) subEl.textContent = `Editing Order: ${mo.mo_number} (${mo.part_no || ''}) — editable until first approval`;
+        if (rejBanner) rejBanner.style.display = "none";
+        if (notesLabel) notesLabel.innerHTML = `Edit Reason / Notes <span class="required">*</span>:`;
+        if (submitBtn) submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Save Changes`;
+    } else {
+        if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-pen-to-square" style="color: #f59e0b;"></i> Edit &amp; Resubmit Material Order`;
+        if (subEl) subEl.textContent = `Revising Order: ${mo.mo_number} (${mo.part_no || ''})`;
+        if (rejBanner) rejBanner.style.display = "block";
+        if (notesLabel) notesLabel.innerHTML = `Revision Notes / Corrections Made <span class="required">*</span>:`;
+        if (submitBtn) submitBtn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> Resubmit for Approval`;
+
+        // Populate Rejection Details
+        const rejectEntry = (mo.audit_trail || []).slice().reverse().find(t => t.action === "REJECTED");
+        const rejector = rejectEntry ? (rejectEntry.actor_name || rejectEntry.actor_role) : "Approving Department";
+        const rejectRemarks = rejectEntry?.remarks || "Order was rejected. Please revise parameters and re-submit.";
+
+        const byEl = document.getElementById("resubmitRejectedByText");
+        const reasonEl = document.getElementById("resubmitRejectionReasonText");
+        if (byEl) byEl.textContent = `Rejected by ${rejector}`;
+        if (reasonEl) reasonEl.textContent = `"${rejectRemarks}"`;
+    }
 
     // Populate Fields
     document.getElementById("resubmitMoNumber").value = mo.mo_number || "";
-    document.getElementById("resubmitMoSubtitle").textContent = `Revising Order: ${mo.mo_number} (${mo.part_no || ''})`;
     document.getElementById("resubmitPartNo").value = mo.part_no || "";
     document.getElementById("resubmitBasePart").value = mo.base_part || "";
     document.getElementById("resubmitGrade").value = mo.grade || "YS";
@@ -10840,16 +10959,24 @@ async function submitResubmitMo(e) {
         return;
     }
 
+    const mode = document.getElementById("resubmitModalMode")?.value || "resubmit";
+    const isEditMode = mode === "edit";
+    const endpoint = isEditMode
+        ? `/api/mo/${encodeURIComponent(moNum)}/edit`
+        : `/api/mo/${encodeURIComponent(moNum)}/resubmit`;
+
     const submitBtn = document.getElementById("btnSubmitResubmitMo");
     if (submitBtn) {
         submitBtn.disabled = true;
-        submitBtn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Resubmitting MO...`;
+        submitBtn.innerHTML = isEditMode
+            ? `<i class="fa-solid fa-circle-notch fa-spin"></i> Saving Changes...`
+            : `<i class="fa-solid fa-circle-notch fa-spin"></i> Resubmitting MO...`;
     }
 
     const formData = new FormData(form);
 
     try {
-        const res = await fetch(`/api/mo/${encodeURIComponent(moNum)}/resubmit`, {
+        const res = await fetch(endpoint, {
             method: "POST",
             headers: {
                 "X-Role": currentRole
@@ -10859,11 +10986,14 @@ async function submitResubmitMo(e) {
 
         if (res.ok) {
             const updatedMo = await res.json();
-            alert(`🎉 Material Order ${updatedMo.mo_number} Resubmitted Successfully!\n\n` +
-                  `• Status: ${updatedMo.status}\n` +
-                  `• Next Approval Stage: ${updatedMo.current_stage}\n` +
-                  `• Route: ${updatedMo.workflow_path}\n\n` +
-                  `The order has returned to the approval pipeline and will proceed through review until final release.`);
+            alert(
+                (isEditMode
+                    ? `✅ Material Order ${updatedMo.mo_number} Updated Successfully!\n\n`
+                    : `🎉 Material Order ${updatedMo.mo_number} Resubmitted Successfully!\n\n`) +
+                `• Status: ${updatedMo.status}\n` +
+                `• Next Approval Stage: ${updatedMo.current_stage}\n` +
+                `• Route: ${updatedMo.workflow_path}`
+            );
 
             closeEditResubmitModal();
             closeReviewModal();
@@ -10873,23 +11003,61 @@ async function submitResubmitMo(e) {
             filterByTab("all");
         } else {
             const err = await res.json();
-            alert(`Failed to resubmit MO: ${err.error || 'Server error'}`);
+            alert(`Failed to ${isEditMode ? "update" : "resubmit"} MO: ${err.error || 'Server error'}`);
         }
     } catch (err) {
-        console.error("Resubmit error:", err);
-        alert("Network error while resubmitting MO. Please check connection.");
+        console.error("MO edit/resubmit error:", err);
+        alert("Network error while saving MO. Please check connection.");
     } finally {
         if (submitBtn) {
             submitBtn.disabled = false;
-            submitBtn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> Resubmit for Approval`;
+            submitBtn.innerHTML = isEditMode
+                ? `<i class="fa-solid fa-floppy-disk"></i> Save Changes`
+                : `<i class="fa-solid fa-paper-plane"></i> Resubmit for Approval`;
         }
     }
 }
 
-// Window bindings for resubmit modal
+async function cancelMoOrder(moNumber) {
+    if (currentRole !== "shearing" && currentRole !== "erp") {
+        alert("Access Restricted: Only Shearing or ERP teams can cancel Material Orders.");
+        return;
+    }
+    const reason = prompt(`Cancel Material Order ${moNumber}?\n\nEnter cancellation reason (optional):`, "Order unnecessary");
+    if (reason === null) return;
+
+    try {
+        const res = await fetch(`/api/mo/${encodeURIComponent(moNumber)}/cancel`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-Role": currentRole
+            },
+            body: JSON.stringify({ reason: reason.trim() })
+        });
+        if (res.ok) {
+            const cancelledMo = await res.json();
+            alert(`🚫 Material Order ${cancelledMo.mo_number} has been cancelled.`);
+            closeReviewModal();
+            await loadStats();
+            await loadOrders();
+            fetchNotifications(true);
+        } else {
+            const err = await res.json();
+            alert(`Failed to cancel MO: ${err.error || "Server error"}`);
+        }
+    } catch (err) {
+        console.error("Cancel MO error:", err);
+        alert("Network error while cancelling MO. Please check connection.");
+    }
+}
+
+// Window bindings for edit/resubmit & cancel
+window.openEditMoModal = openEditMoModal;
 window.openEditResubmitModal = openEditResubmitModal;
 window.closeEditResubmitModal = closeEditResubmitModal;
 window.submitResubmitMo = submitResubmitMo;
+window.cancelMoOrder = cancelMoOrder;
 
 // =========================================================================
 // Real-time Notification Engine & In-App Activity Center Logic

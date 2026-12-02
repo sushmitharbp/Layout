@@ -1751,7 +1751,7 @@ def get_mo_summary():
     for mo in mos:
         mo_status = str(mo.get("status") or "").upper()
         mo_stage = str(mo.get("current_stage") or "").upper()
-        if "REJECTED" in mo_status:
+        if "REJECTED" in mo_status or "CANCELLED" in mo_status:
             continue
         is_released = (mo_stage == "COMPLETED" or mo_status in ("RELEASED_TO_ERP", "RELEASED", "COMPLETED"))
         if status_filter == "RELEASED" and not is_released:
@@ -2362,13 +2362,8 @@ def reject_mo(mo_number):
     return jsonify(mo)
 
 
-@app.route("/api/mo/<mo_number>/resubmit", methods=["POST"])
-def resubmit_mo_endpoint(mo_number):
-    """Shearing team edits and resubmits a rejected Material Order back into approval workflow"""
-    role = session.get("role") or ""
-    if role != "shearing":
-        return jsonify({"error": "Unauthorized: Only the Shearing Production team can edit and resubmit Material Orders."}), 403
-
+def _extract_mo_edit_payload():
+    """Extract JSON or multipart form payload (with optional layout_doc upload) for MO edit/resubmit."""
     if request.form or (request.content_type and "multipart/form-data" in request.content_type):
         data = request.form.to_dict()
         if "layout_doc" in request.files:
@@ -2379,10 +2374,48 @@ def resubmit_mo_endpoint(mo_number):
                 file.save(filepath)
                 data["layout_doc_url"] = f"/static/uploads/mo_documents/{filename}"
                 data["layout_doc_filename"] = file.filename
-    else:
-        data = request.json or {}
+        return data
+    return request.json or {}
 
+
+@app.route("/api/mo/<mo_number>/resubmit", methods=["POST"])
+def resubmit_mo_endpoint(mo_number):
+    """Shearing team edits and resubmits a rejected Material Order back into approval workflow"""
+    role = session.get("role") or ""
+    if role != "shearing":
+        return jsonify({"error": "Unauthorized: Only the Shearing Production team can edit and resubmit Material Orders."}), 403
+
+    data = _extract_mo_edit_payload()
     mo, err = MO_ENGINE.resubmit_mo(mo_number, data, role=role)
+    if err:
+        return jsonify({"error": err}), 400
+    return jsonify(mo)
+
+
+@app.route("/api/mo/<mo_number>/edit", methods=["POST"])
+def edit_mo_endpoint(mo_number):
+    """Shearing team edits a newly created Material Order before any approval has been given"""
+    role = session.get("role") or ""
+    if role != "shearing":
+        return jsonify({"error": "Unauthorized: Only the Shearing Production team can edit Material Orders."}), 403
+
+    data = _extract_mo_edit_payload()
+    mo, err = MO_ENGINE.edit_mo(mo_number, data, role=role)
+    if err:
+        return jsonify({"error": err}), 400
+    return jsonify(mo)
+
+
+@app.route("/api/mo/<mo_number>/cancel", methods=["POST"])
+def cancel_mo_endpoint(mo_number):
+    """Shearing or ERP team cancels an unnecessary Material Order before ERP release"""
+    role = session.get("role") or ""
+    if role not in ("shearing", "erp"):
+        return jsonify({"error": "Unauthorized: Only Shearing or ERP teams can cancel Material Orders."}), 403
+
+    body = request.json or {}
+    reason = body.get("reason") or body.get("remarks") or ""
+    mo, err = MO_ENGINE.cancel_mo(mo_number, role=role, reason=reason)
     if err:
         return jsonify({"error": err}), 400
     return jsonify(mo)
