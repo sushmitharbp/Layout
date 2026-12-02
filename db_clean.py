@@ -1264,12 +1264,13 @@ def create_app_mo(data, company_id=None):
     if not ok:
         return {"success": False, "error": f"Failed to insert MO: {err}"}
 
-    # 1. Deduct sheets from RM stock
-    if rm_code and no_of_rm_sheets > 0:
+    # 1. Deduct sheets from RM stock ONLY when already released/completed (pending/cancelled MOs are not made yet)
+    mo_status_upper = str(record.get("status") or "").upper()
+    if rm_code and no_of_rm_sheets > 0 and mo_status_upper in ("RELEASED_TO_ERP", "RELEASED", "COMPLETED"):
         update_rm_sheets(rm_code, -no_of_rm_sheets)
 
     # 2. Log generated endbit into endbits table if applicable
-    if endbits_desc and no_of_rm_sheets > 0:
+    if endbits_desc and no_of_rm_sheets > 0 and mo_status_upper not in ("CANCELLED", "REJECTED"):
         log_endbit_batch(mo_no, endbits_desc, no_of_rm_sheets, endbit_weight, company_id=company_id)
 
     return {"success": True, "mo_no": mo_no, "data": inserted or record}

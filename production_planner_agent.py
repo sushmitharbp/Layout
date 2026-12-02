@@ -1048,23 +1048,29 @@ class ProductionPlannerAgent:
     # =========================================================================
 
     def _get_all_mos(self) -> List[Dict[str, Any]]:
+        mos = []
         if self.mo_engine and hasattr(self.mo_engine, "list_mos"):
             try:
-                mos = self.mo_engine.list_mos()
-                if mos:
-                    return mos
+                res = self.mo_engine.list_mos()
+                if res:
+                    mos = res
             except Exception:
                 pass
-        if self.mo_engine and hasattr(self.mo_engine, "material_orders"):
-            return list(self.mo_engine.material_orders.values())
-        mo_path = os.path.join(os.path.dirname(__file__), "data_mo_store.json")
-        if os.path.exists(mo_path):
-            try:
-                with open(mo_path, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception:
-                pass
-        return []
+        if not mos and self.mo_engine and hasattr(self.mo_engine, "material_orders"):
+            mos = list(self.mo_engine.material_orders.values())
+        if not mos:
+            mo_path = os.path.join(os.path.dirname(__file__), "data_mo_store.json")
+            if os.path.exists(mo_path):
+                try:
+                    with open(mo_path, "r", encoding="utf-8") as f:
+                        mos = json.load(f)
+                except Exception:
+                    mos = []
+        return [
+            m for m in mos
+            if str(m.get("status") or "").upper() not in ("CANCELLED", "REJECTED")
+            and str(m.get("current_stage") or "").upper() != "CANCELLED"
+        ]
 
     def _get_all_endbits(self) -> List[Dict[str, Any]]:
         if self.mo_engine and hasattr(self.mo_engine, "endbit_records"):

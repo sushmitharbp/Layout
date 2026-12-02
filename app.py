@@ -2849,6 +2849,8 @@ def export_mos():
     company_id = session.get("company_id") or request.args.get("company_id") or "PEPIPL"
 
     mos = MO_ENGINE.list_mos(role=role, stage=stage, status=status, company_id=company_id)
+    if not status or status.strip().upper() != "CANCELLED":
+        mos = [m for m in mos if str(m.get("status") or "").upper() != "CANCELLED"]
 
     if search:
         mos = [
