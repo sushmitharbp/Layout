@@ -569,6 +569,7 @@ function renderOrders() {
 
         const showEditBtn = canShearingEditMo(mo);
         const showCancelBtn = canCancelMo(mo);
+        const showPrintBtn = isReleasedMo(mo);
 
         return `
             <tr>
@@ -608,9 +609,11 @@ function renderOrders() {
                                 <i class="fa-solid fa-ban"></i> Cancel
                             </button>
                         ` : ''}
-                        <button class="btn btn-secondary btn-sm" onclick="printMoByNumber('${escapeHtml(mo.mo_number)}')" title="Print MO with Layout Image">
-                            <i class="fa-solid fa-print"></i>
-                        </button>
+                        ${showPrintBtn ? `
+                            <button class="btn btn-secondary btn-sm" onclick="printMoByNumber('${escapeHtml(mo.mo_number)}')" title="Print MO with Layout Image">
+                                <i class="fa-solid fa-print"></i>
+                            </button>
+                        ` : ''}
                         <button class="btn ${actionBtnClass}" onclick="openReviewModal('${escapeHtml(mo.mo_number)}')">
                             ${actionBtnText}
                         </button>
@@ -3850,6 +3853,12 @@ function renderReviewModal(mo) {
 
     // Render Stepper (flow kept as it is)
     renderStepper(mo);
+
+    // Show Print MO button only for MOs released to ERP
+    const printBtn = document.getElementById("btnPrintReviewMo");
+    if (printBtn) {
+        printBtn.style.display = isReleasedMo(mo) ? "inline-flex" : "none";
+    }
 
     // Render Shearing Edit (before any approval) & Shearing/ERP Cancel actions bar
     const shErpBar = document.getElementById("reviewShearingErpActions");
@@ -10660,9 +10669,6 @@ async function applyCutOptimizerResults() {
                         const rIdx = parseInt(targetRow.id.replace("modalAddPartRow_", ""), 10);
                         const noInp = targetRow.querySelector(".add-part-no");
                         const gradeInp = targetRow.querySelector(".add-part-grade");
-                        const sizeInp = targetRow.querySelector(".add-part-size");
-                        const lenInp = targetRow.querySelector(".add-part-len");
-                        const widInp = targetRow.querySelector(".add-part-wid");
                         const thickInp = targetRow.querySelector(".add-part-thick");
                         const stripInp = targetRow.querySelector(".add-part-strip");
                         const offtakeInp = targetRow.querySelector(".add-part-offtake");
@@ -13134,10 +13140,21 @@ async function printMoByNumber(moNumber) {
     printMoOrder(mo);
 }
 
+function isReleasedMo(mo) {
+    if (!mo) return false;
+    const st = String(mo.status || "").toUpperCase();
+    const sg = String(mo.current_stage || "").toUpperCase();
+    return st === "RELEASED_TO_ERP" || st === "RELEASED" || st === "COMPLETED" || sg === "COMPLETED";
+}
+
 function printMoOrder(moOverride = null) {
     const mo = moOverride || activeReviewMo;
     if (!mo) {
         alert("No Material Order selected to print.");
+        return;
+    }
+    if (!isReleasedMo(mo)) {
+        alert("Only Material Orders released to ERP can be printed.");
         return;
     }
 

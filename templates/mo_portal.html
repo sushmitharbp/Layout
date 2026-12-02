@@ -1673,10 +1673,10 @@
             </div>
 
             <div class="mo-modal-footer" style="justify-content: space-between;">
-                <button type="button" class="btn btn-primary" onclick="printMoOrder()" title="Print Material Order with attached layout image" style="background: #0f172a; border-color: #0f172a;">
+                <button type="button" class="btn btn-primary" id="btnPrintReviewMo" onclick="printMoOrder()" title="Print Material Order with attached layout image" style="display: none; background: #0f172a; border-color: #0f172a;">
                     <i class="fa-solid fa-print"></i> Print MO (with Layout)
                 </button>
-                <button type="button" class="btn btn-secondary" onclick="closeReviewModal()">Close</button>
+                <button type="button" class="btn btn-secondary" onclick="closeReviewModal()" style="margin-left: auto;">Close</button>
             </div>
         </div>
     </div>
@@ -2678,7 +2678,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
     <!-- Scripts -->
-    <script src="/static/mo_app.js?v=163"></script>
+    <script src="/static/mo_app.js?v=164"></script>
     <script src="/static/mo_chat_widget.js?v=3"></script>
 </body>
 
