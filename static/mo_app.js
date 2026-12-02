@@ -3266,11 +3266,13 @@ async function submitCreateMo(e) {
         });
 
         if (res.ok) {
+            const createdMo = await res.json();
             closeCreateModal();
             await loadStats();
             await loadOrders();
             fetchNotifications(true);
             alert("Material Order created and routed successfully!");
+            openMoWhatsApp(createdMo, "CREATED");
         } else {
             const err = await res.json();
             alert(`Error creating MO: ${err.error || 'Submission failed'}`);
@@ -4244,6 +4246,7 @@ async function confirmApproveMo() {
         if (res.ok) {
             const updated = await res.json();
             alert(`Order ${updated.mo_number} approved successfully!`);
+            openMoWhatsApp(updated, "APPROVED");
             closeReviewModal();
             await loadStats();
             await loadOrders();
@@ -4282,6 +4285,7 @@ async function promptRejectMo() {
         if (res.ok) {
             const updated = await res.json();
             alert(`Order ${updated.mo_number} has been rejected.`);
+            openMoWhatsApp(updated, "REJECTED", reason);
             closeReviewModal();
             await loadStats();
             await loadOrders();
@@ -4986,6 +4990,7 @@ async function executeCurrentMoDirectly() {
                 msg += `• mrp_rm_sheet_bom (${updates.mrp_sheet_bom.child_part}): Balance updated to ${updates.mrp_sheet_bom.balance_qty} (In-House: ${updates.mrp_sheet_bom.inhouse_erp_qty})\n`;
             }
             alert(msg);
+            openMoWhatsApp(data.mo || activeReviewMo, "RELEASED");
 
             closeReviewModal();
             await loadStats();
@@ -8571,6 +8576,7 @@ async function submitCreateEndbitMo(e) {
             await loadOrders();
             await loadEndbitsStoreData();
             fetchNotifications(true);
+            openMoWhatsApp(mo, "CREATED");
             showMoWorkflowView();
         } else {
             const err = await res.json();
@@ -11092,6 +11098,9 @@ async function submitResubmitMo(e) {
                 `• Next Approval Stage: ${updatedMo.current_stage}\n` +
                 `• Route: ${updatedMo.workflow_path}`
             );
+            if (!isEditMode) {
+                openMoWhatsApp(updatedMo, "RESUBMITTED");
+            }
 
             closeEditResubmitModal();
             closeReviewModal();
@@ -13546,6 +13555,68 @@ function onAddPartSizeManualInput(rowIdx, val) {
     }
 }
 window.onAddPartSizeManualInput = onAddPartSizeManualInput;
+
+function buildMoWhatsAppMessage(mo, eventType = "STAGE_UPDATE", extraNote = "") {
+    if (!mo) return "";
+    const moNo = mo.mo_number || mo.mo_no || "-";
+    const partNo = mo.part_no || "-";
+    const qty = mo.target_qty || mo.parts_qty || 0;
+    const rm = mo.rm_erp || mo.rm_code || "-";
+    const sheets = mo.sheets_required || mo.no_of_rm_sheets || 1;
+    const stage = mo.current_stage || "-";
+    const status = mo.status || "-";
+    const erpNo = mo.erp_mo_number ? ` (ERP MO #: ${mo.erp_mo_number})` : "";
+
+    let headline = `Material Order Update: ${moNo}`;
+    let cta = `Current Stage: ${stage} (${status}). Please review.`;
+
+    if (eventType === "CREATED") {
+        headline = `New MO Created: ${moNo}`;
+        cta = `Next Approval Stage: ${stage}\nPlease approve this MO.`;
+    } else if (eventType === "APPROVED") {
+        if (status === "RELEASED_TO_ERP" || stage === "COMPLETED") {
+            headline = `MO Released to ERP: ${moNo}${erpNo}`;
+            cta = `Final ERP approval completed. Ready for production cutting.`;
+        } else {
+            headline = `MO Approved & Forwarded: ${moNo}`;
+            cta = `Next Approval Stage: ${stage}\nPlease approve this MO.`;
+        }
+    } else if (eventType === "RELEASED") {
+        headline = `MO Released to ERP: ${moNo}${erpNo}`;
+        cta = `Final ERP approval completed. Ready for production cutting.`;
+    } else if (eventType === "REJECTED") {
+        headline = `MO Rejected: ${moNo}`;
+        cta = `Reason: ${extraNote || "Please check remarks"}\nShearing team: please revise and resubmit.`;
+    } else if (eventType === "RESUBMITTED") {
+        headline = `MO Revised & Resubmitted: ${moNo}`;
+        cta = `Next Approval Stage: ${stage}\nPlease review and approve this MO.`;
+    }
+
+    return [
+        headline,
+        `Part: ${partNo} (Qty: ${qty} Nos)`,
+        `RM: ${rm} (${sheets} Sheets)`,
+        cta
+    ].join("\n");
+}
+
+function openMoWhatsApp(mo, eventType = "STAGE_UPDATE", extraNote = "") {
+    const text = buildMoWhatsAppMessage(mo, eventType, extraNote);
+    if (!text) return;
+    const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(url, "_blank", "noopener");
+}
+
+function shareActiveMoWhatsApp() {
+    if (!activeReviewMo) {
+        alert("No Material Order selected.");
+        return;
+    }
+    openMoWhatsApp(activeReviewMo, "STAGE_UPDATE");
+}
+
+window.openMoWhatsApp = openMoWhatsApp;
+window.shareActiveMoWhatsApp = shareActiveMoWhatsApp;
 
 window.showSummaryView = showSummaryView;
 window.loadSummaryData = loadSummaryData;
