@@ -389,6 +389,16 @@ class MOWorkflowEngine:
             mo["part_no"] = p0.get("part_no") if isinstance(p0, dict) else str(p0)
             mo["base_part"] = mo["part_no"].split(" - ")[0] if " - " in mo["part_no"] else mo["part_no"]
 
+        if not mo.get("grade"):
+            pts = mo.get("parts") or mo.get("parts_produced")
+            if isinstance(pts, list) and len(pts) > 0 and isinstance(pts[0], dict) and pts[0].get("grade"):
+                mo["grade"] = str(pts[0]["grade"]).strip().upper()
+            elif mo.get("rm_erp") or mo.get("rm_code"):
+                rm_str = str(mo.get("rm_erp") or mo.get("rm_code") or "").strip()
+                gm = re.match(r'^([A-Za-z]+[0-9]{0,2})(?:[-*\s]|$)', rm_str)
+                if gm:
+                    mo["grade"] = gm.group(1).upper()
+
         # Restore layout metadata (is_standard_layout, layout_doc_url, layout_doc_filename, layout_name) from audit_trail meta
         trail = mo.get("audit_trail")
         if isinstance(trail, str):

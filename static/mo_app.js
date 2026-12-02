@@ -592,7 +592,7 @@ function renderOrders() {
                 </td>
                 <td>
                     <div><code>${escapeHtml(mo.rm_erp || "-")}</code></div>
-                    <small class="text-muted">${escapeHtml(mo.grade || "YS")}</small>
+                    <small class="text-muted">${escapeHtml(resolveMoGrade(mo))}</small>
                 </td>
                 <td>${formatYieldBadge(mo)}</td>
                 <td>${layoutBadge}</td>
@@ -3657,12 +3657,24 @@ function closeReviewModal() {
  * 1. Renders First Line in Review Modal:
  * RM ERP Code, RM Grade, Yield %, and No. of Sheets (Required)
  */
+function resolveMoGrade(mo) {
+    if (!mo) return "YS";
+    const direct = (mo.grade || mo.material_grade || "").trim();
+    if (direct) return direct.toUpperCase();
+    const p0 = (Array.isArray(mo.parts) && mo.parts[0]) || (Array.isArray(mo.parts_produced) && mo.parts_produced[0]);
+    if (p0 && typeof p0 === "object" && p0.grade) return String(p0.grade).trim().toUpperCase();
+    const rmStr = String(mo.rm_erp || mo.rm_code || "").trim();
+    const m = rmStr.match(/^([A-Za-z]+[0-9]{0,2})(?:[-*\s]|$)/);
+    if (m) return m[1].toUpperCase();
+    return "YS";
+}
+
 function renderReviewRmSummary(mo) {
     const bar = document.getElementById("reviewRmSummaryBar");
     if (!bar) return;
 
     const rmErp = mo.rm_erp || '-';
-    const gradeVal = (mo.grade || mo.material_grade || 'YS').toUpperCase();
+    const gradeVal = resolveMoGrade(mo);
     const yieldBadgeHtml = formatYieldBadge(mo);
     const reqSheets = mo.sheets_required || 1;
 
@@ -3876,7 +3888,7 @@ function renderReviewPartDetails(mo) {
 function renderReviewModal(mo) {
     document.getElementById("reviewMoTitle").textContent = `${mo.mo_number} — ${mo.part_no}`;
     document.getElementById("reviewMoSubtitle").textContent = 
-        `Base: ${mo.base_part || '-'} | RM ERP: ${mo.rm_erp || '-'} | Grade: ${mo.grade || 'YS'}`;
+        `Base: ${mo.base_part || '-'} | RM ERP: ${mo.rm_erp || '-'} | Grade: ${resolveMoGrade(mo)}`;
 
     // Render Stepper (flow kept as it is)
     renderStepper(mo);
@@ -11027,7 +11039,7 @@ function openEditResubmitModal(moNumber, mode = "resubmit") {
     document.getElementById("resubmitMoNumber").value = mo.mo_number || "";
     document.getElementById("resubmitPartNo").value = mo.part_no || "";
     document.getElementById("resubmitBasePart").value = mo.base_part || "";
-    document.getElementById("resubmitGrade").value = mo.grade || "YS";
+    document.getElementById("resubmitGrade").value = resolveMoGrade(mo);
     document.getElementById("resubmitTargetQty").value = mo.target_qty || 1;
     document.getElementById("resubmitSheetsReq").value = mo.sheets_required || 1;
     document.getElementById("resubmitYieldPct").value = mo.yield_pct || (mo.constraints_status?.yield_pct) || "";
