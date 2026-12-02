@@ -13291,7 +13291,7 @@ async function printMoOrder(moOverride = null) {
     const docUrl = mo.layout_doc_url || cs.layout_doc_url || "";
     const docName = mo.layout_doc_filename || cs.layout_doc_filename || "";
     const isDocImg = Boolean(docUrl) && (/\.(png|jpe?g|svg|webp|gif)(\?.*)?$/i.test(docName || docUrl) || String(docUrl).startsWith("data:image/"));
-    const stdImgUrl = mo.image_url || mo.layout_record?.image_url || cs.image_url || "";
+    const stdImgUrl = isStd ? (mo.image_url || mo.layout_record?.image_url || cs.image_url || "") : "";
 
     const layoutImages = [];
     if (isDocImg) layoutImages.push({ label: docName || (isStd ? "Attached Layout Image" : "Non-Standard / OptiCutter Layout Image"), url: docUrl });

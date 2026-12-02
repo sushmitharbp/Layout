@@ -7,12 +7,21 @@ Connects directly to the 7 clean tables in Supabase:
 import os
 import json
 import re
+import time
 import logging
 from datetime import datetime
 import requests
+from requests.adapters import HTTPAdapter
 from dotenv import load_dotenv
 
 load_dotenv()
+
+_HTTP = requests.Session()
+_HTTP.mount("https://", HTTPAdapter(pool_connections=20, pool_maxsize=20))
+_HTTP.mount("http://", HTTPAdapter(pool_connections=20, pool_maxsize=20))
+
+_APP_MOS_CACHE = {}
+_APP_MOS_CACHE_TTL = 5.0
 
 DEFAULT_SUPABASE_URL = "https://otqxytgeqijdszggxgif.supabase.co"
 DEFAULT_SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im90cXh5dGdlcWlqZHN6Z2d4Z2lmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA2NTA2MTYsImV4cCI6MjEwNjIyNjYxNn0.YY67ogTibPKhhYK3A3fAP4r7nAeQZsztT-YGZbrogJE"
@@ -48,14 +57,14 @@ def _safe_supabase_get(endpoint_url, company_id=None, timeout=10):
         separator = "&" if "?" in endpoint_url else "?"
         tenant_url = f"{endpoint_url}{separator}company_id=eq.{c_id}"
         try:
-            res = requests.get(tenant_url, headers=_get_headers(), timeout=timeout)
+            res = _HTTP.get(tenant_url, headers=_get_headers(), timeout=timeout)
             if res.status_code == 200:
                 return res.json()
             if res.status_code == 400 and ("company_id" in res.text or "column" in res.text):
                 # Migration script not yet executed in Supabase SQL editor
                 logger.debug(f"company_id column not present on table yet; applying fallback for {c_id}")
                 if c_id == "PEI2":
-                    fb = requests.get(endpoint_url, headers=_get_headers(), timeout=timeout)
+                    fb = _HTTP.get(endpoint_url, headers=_get_headers(), timeout=timeout)
                     if fb.status_code == 200:
                         return fb.json()
                 else:
@@ -67,7 +76,7 @@ def _safe_supabase_get(endpoint_url, company_id=None, timeout=10):
             return []
 
     try:
-        res = requests.get(endpoint_url, headers=_get_headers(), timeout=timeout)
+        res = _HTTP.get(endpoint_url, headers=_get_headers(), timeout=timeout)
         if res.status_code == 200:
             return res.json()
         return []
@@ -83,14 +92,14 @@ def _safe_supabase_post(endpoint_url, payload, timeout=10):
     if not SUPABASE_URL or not SUPABASE_KEY:
         return False, "Database not configured", None
     try:
-        res = requests.post(endpoint_url, headers=_get_headers(), json=payload, timeout=timeout)
+        res = _HTTP.post(endpoint_url, headers=_get_headers(), json=payload, timeout=timeout)
         if res.status_code in (200, 201):
             return True, None, (res.json()[0] if res.json() else payload)
         if res.status_code == 400 and "company_id" in res.text:
             cleaned = dict(payload)
             cleaned.pop("company_id", None)
             cleaned.pop("branch_code", None)
-            res2 = requests.post(endpoint_url, headers=_get_headers(), json=cleaned, timeout=timeout)
+            res2 = _HTTP.post(endpoint_url, headers=_get_headers(), json=cleaned, timeout=timeout)
             if res2.status_code in (200, 201):
                 return True, None, (res2.json()[0] if res2.json() else cleaned)
             return False, res2.text, None
@@ -1263,6 +1272,7 @@ def create_app_mo(data, company_id=None):
     ok, err, inserted = _safe_supabase_post(url, record, timeout=10)
     if not ok:
         return {"success": False, "error": f"Failed to insert MO: {err}"}
+    _APP_MOS_CACHE.clear()
 
     # 1. Deduct sheets from RM stock ONLY when already released/completed (pending/cancelled MOs are not made yet)
     mo_status_upper = str(record.get("status") or "").upper()
@@ -1298,22 +1308,30 @@ def update_app_mo_status(mo_no, current_stage=None, status=None, audit_entry=Non
 
     try:
         url = f"{SUPABASE_URL}/rest/v1/app_mo?mo_no=eq.{mo_no}"
-        res = requests.patch(url, headers=_get_headers(), json=patch_data, timeout=10)
+        res = _HTTP.patch(url, headers=_get_headers(), json=patch_data, timeout=10)
+        _APP_MOS_CACHE.clear()
         return res.status_code in (200, 204)
     except Exception as e:
         logger.error(f"update_app_mo_status exception: {e}")
         return False
 
 def list_app_mos(status=None, stage=None, limit=50, company_id=None):
-    """List application MOs with optional status, stage, and company_id tenant filters"""
+    """List application MOs with optional status, stage, and company_id tenant filters (5s TTL cache)"""
     if not SUPABASE_URL or not SUPABASE_KEY:
         return []
+    cache_k = (status or "", stage or "", int(limit), (company_id or "").upper())
+    now = time.time()
+    cached = _APP_MOS_CACHE.get(cache_k)
+    if cached and (now - cached[0]) < _APP_MOS_CACHE_TTL:
+        return cached[1]
     url = f"{SUPABASE_URL}/rest/v1/app_mo?select=*&order=id.desc&limit={limit}"
     if status:
         url += f"&status=eq.{status}"
     if stage:
         url += f"&current_stage=eq.{stage}"
-    return _safe_supabase_get(url, company_id=company_id)
+    rows = _safe_supabase_get(url, company_id=company_id)
+    _APP_MOS_CACHE[cache_k] = (now, rows)
+    return rows
 
 # ============================================================================
 # 6. ENDBITS (OFFCUT BATCH STORE)

@@ -389,6 +389,27 @@ class MOWorkflowEngine:
             mo["part_no"] = p0.get("part_no") if isinstance(p0, dict) else str(p0)
             mo["base_part"] = mo["part_no"].split(" - ")[0] if " - " in mo["part_no"] else mo["part_no"]
 
+        # Restore layout metadata (is_standard_layout, layout_doc_url, layout_doc_filename, layout_name) from audit_trail meta
+        trail = mo.get("audit_trail")
+        if isinstance(trail, str):
+            try:
+                trail = json.loads(trail)
+                mo["audit_trail"] = trail
+            except Exception:
+                trail = None
+        if isinstance(trail, list):
+            for entry in trail:
+                meta = entry.get("meta") if isinstance(entry, dict) else None
+                if isinstance(meta, dict):
+                    if "is_standard_layout" in meta and meta["is_standard_layout"] is not None:
+                        mo["is_standard_layout"] = meta["is_standard_layout"]
+                    if meta.get("layout_doc_url"):
+                        mo["layout_doc_url"] = meta["layout_doc_url"]
+                    if meta.get("layout_doc_filename"):
+                        mo["layout_doc_filename"] = meta["layout_doc_filename"]
+                    if meta.get("layout_name"):
+                        mo["layout_name"] = meta["layout_name"]
+
         if mo.get("yield_pct") is None:
             c_status = mo.get("constraints_status")
             if isinstance(c_status, dict):
@@ -601,7 +622,13 @@ class MOWorkflowEngine:
             "stage": routing["first_stage"],
             "company_id": company_id,
             "branch_code": branch_code,
-            "remarks": mo_data.get("notes") or f"MO initiated by Shearing team. Routing: {routing.get('description', '')}"
+            "remarks": mo_data.get("notes") or f"MO initiated by Shearing team. Routing: {routing.get('description', '')}",
+            "meta": {
+                "is_standard_layout": is_std,
+                "layout_doc_url": mo_data.get("layout_doc_url", ""),
+                "layout_doc_filename": mo_data.get("layout_doc_filename", ""),
+                "layout_name": mo_data.get("layout_name", "")
+            }
         }
 
         record = {
