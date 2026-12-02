@@ -8723,7 +8723,7 @@ function addModalAdditionalPartRow() {
 
             <div class="form-col">
                 <label>Size (T × L × W)</label>
-                <input type="text" class="add-part-size" id="addPartSize_${rowIdx}" readonly placeholder="Auto" style="height: 38px !important; font-size: 0.85rem; text-align: center; font-weight: 600; background: #fff; border: 1.5px solid #cbd5e1; border-radius: 6px;">
+                <input type="text" class="add-part-size" id="addPartSize_${rowIdx}" placeholder="Auto or T x L x W" oninput="onAddPartSizeManualInput(${rowIdx}, this.value)" style="height: 38px !important; font-size: 0.85rem; text-align: center; font-weight: 600; background: #fff; border: 1.5px solid #cbd5e1; border-radius: 6px;">
                 <input type="hidden" class="add-part-len" id="addPartLen_${rowIdx}">
                 <input type="hidden" class="add-part-wid" id="addPartWid_${rowIdx}">
                 <input type="hidden" class="add-part-thick" id="addPartThick_${rowIdx}">
@@ -9829,11 +9829,39 @@ async function openCutOptimizerForModal() {
         bWid = 300;
     }
 
+    // Helper to resolve blank dimensions from /api/part when row dims are missing
+    const _resolveRowPartDims = async (pNo, pThick) => {
+        if (!pNo) return { l: 0, w: 0 };
+        try {
+            const pRes = await fetch(`/api/part/${encodeURIComponent(pNo)}`);
+            if (pRes.ok) {
+                const pd = await pRes.json();
+                let rl = parseFloat(pd.length || 0);
+                let rw = parseFloat(pd.width || 0);
+                if ((!rl || !rw) && pd.records && pd.records.length > 0) {
+                    const bs = pd.records[0]?.part1?.blank_size || {};
+                    rl = rl || parseFloat(bs.length || 0);
+                    rw = rw || parseFloat(bs.width || 0);
+                }
+                if ((!rl || !rw) && pd.part_size) {
+                    const d = parseDimString(pd.part_size, pThick || pd.thickness || 0);
+                    rl = rl || d.l;
+                    rw = rw || d.w;
+                }
+                return { l: rl, w: rw };
+            }
+        } catch (_) {}
+        return { l: 0, w: 0 };
+    };
+
+    const missingDimsParts = [];
+
     // 1. Check for parts added in the modal's Add Part section (modalAdditionalPartsList)
     const modalAddRows = document.querySelectorAll("#modalAdditionalPartsList .modal-add-part-row");
     const modalAddPartsList = [];
     if (modalAddRows && modalAddRows.length > 0) {
-        modalAddRows.forEach((r, idx) => {
+        for (let idx = 0; idx < modalAddRows.length; idx++) {
+            const r = modalAddRows[idx];
             const pNo = r.querySelector(".add-part-no")?.value?.trim();
             let pL = parseFloat(r.querySelector(".add-part-len")?.value) || 0;
             let pW = parseFloat(r.querySelector(".add-part-wid")?.value) || 0;
@@ -9842,6 +9870,17 @@ async function openCutOptimizerForModal() {
             if ((!pL || !pW) && sizeVal) {
                 const d = parseDimString(sizeVal, pThick);
                 if (d.l > 0 && d.w > 0) { pL = d.l; pW = d.w; }
+            }
+            if (pNo && (!pL || !pW)) {
+                const resolved = await _resolveRowPartDims(pNo, pThick);
+                if (resolved.l > 0 && resolved.w > 0) {
+                    pL = resolved.l;
+                    pW = resolved.w;
+                    const lenEl = r.querySelector(".add-part-len");
+                    const widEl = r.querySelector(".add-part-wid");
+                    if (lenEl) lenEl.value = pL;
+                    if (widEl) widEl.value = pW;
+                }
             }
             const pQty = Math.max(1, parseInt(r.querySelector(".add-part-qty")?.value) || 1);
             if (pNo && pL > 0 && pW > 0) {
@@ -9852,8 +9891,10 @@ async function openCutOptimizerForModal() {
                     width: Math.min(pL, pW),
                     qty: pQty
                 });
+            } else if (pNo) {
+                missingDimsParts.push(pNo);
             }
-        });
+        }
     }
 
     // Check for multiple parts in non-standard layout container or modal additional parts
@@ -9877,7 +9918,8 @@ async function openCutOptimizerForModal() {
             is_base: true
         }, ...modalAddPartsList);
     } else if (nonStdRows && nonStdRows.length > 0) {
-        nonStdRows.forEach((r, idx) => {
+        for (let idx = 0; idx < nonStdRows.length; idx++) {
+            const r = nonStdRows[idx];
             const rowId = r.dataset.rowId || (idx + 1);
             let pNo = r.querySelector(".nonstd-part-no")?.value?.trim() || "";
             let pL = parseFloat(r.querySelector(".nonstd-cut-len")?.value) || 0;
@@ -9890,6 +9932,13 @@ async function openCutOptimizerForModal() {
                 if (d.l > 0 && d.w > 0) {
                     pL = d.l;
                     pW = d.w;
+                }
+            }
+            if (pNo && (!pL || !pW)) {
+                const resolved = await _resolveRowPartDims(pNo, rThick);
+                if (resolved.l > 0 && resolved.w > 0) {
+                    pL = resolved.l;
+                    pW = resolved.w;
                 }
             }
             // Fallback for Row 1 if empty: use primary part dimensions bLen, bWid!
@@ -9908,8 +9957,14 @@ async function openCutOptimizerForModal() {
                     width: Math.min(pL, pW),
                     qty: qty
                 });
+            } else if (pNo) {
+                missingDimsParts.push(pNo);
             }
-        });
+        }
+    }
+
+    if (missingDimsParts.length > 0) {
+        alert(`Blank dimensions (L × W) are missing for: ${missingDimsParts.join(", ")}.\nPlease enter their Size (T × L × W) so they can be included in 2D OptiCutter.`);
     }
 
     // CRITICAL: Ensure the Base Part from the modal is combined with the added parts!
@@ -13460,6 +13515,19 @@ async function printMoOrder(moOverride = null) {
         setTimeout(() => { if (done < imgs.length) { try { printWin.focus(); printWin.print(); } catch (_) {} } }, 2500);
     }
 }
+
+function onAddPartSizeManualInput(rowIdx, val) {
+    const thickEl = document.getElementById(`addPartThick_${rowIdx}`);
+    const lenEl = document.getElementById(`addPartLen_${rowIdx}`);
+    const widEl = document.getElementById(`addPartWid_${rowIdx}`);
+    const d = parseDimString(val || "", parseFloat(thickEl?.value) || 0);
+    if (d.l > 0 && d.w > 0) {
+        if (lenEl) lenEl.value = d.l;
+        if (widEl) widEl.value = d.w;
+        if (d.t > 0 && thickEl) thickEl.value = d.t;
+    }
+}
+window.onAddPartSizeManualInput = onAddPartSizeManualInput;
 
 window.showSummaryView = showSummaryView;
 window.loadSummaryData = loadSummaryData;
