@@ -1653,7 +1653,13 @@ def get_mo_summary():
     part_wt_cache = {}
 
     def _get_part_blank_weight(part_no, mo_rec=None, item_rec=None):
-        cache_key = (str(part_no or "").strip().upper(), str((item_rec or {}).get("part_size") or (item_rec or {}).get("blank_size") or ""))
+        mo_comp = ((mo_rec.get("company_id") or mo_rec.get("branch_code") or mo_rec.get("branch")) if isinstance(mo_rec, dict) else None) or (company_id if company_id != "ALL" else "PEPIPL")
+        strip_qty = 1.0
+        if isinstance(item_rec, dict):
+            sq = float(item_rec.get("strip_per_blank_qty") or item_rec.get("strip_qty") or 0)
+            if sq > 0:
+                strip_qty = sq
+        cache_key = (str(part_no or "").strip().upper(), str((item_rec or {}).get("part_size") or (item_rec or {}).get("blank_size") or (item_rec or {}).get("size") or ""), strip_qty, mo_comp)
         if cache_key in part_wt_cache and part_wt_cache[cache_key] > 0:
             return part_wt_cache[cache_key]
 
@@ -1662,7 +1668,7 @@ def get_mo_summary():
             t = float(item_rec.get("thickness") or 0)
             l = float(item_rec.get("length") or 0)
             w = float(item_rec.get("width") or 0)
-            bs_item = item_rec.get("blank_size") or item_rec.get("part_size")
+            bs_item = item_rec.get("blank_size") or item_rec.get("part_size") or item_rec.get("cut_blank") or item_rec.get("size")
             if isinstance(bs_item, dict):
                 t = t or float(bs_item.get("thickness") or 0)
                 l = l or float(bs_item.get("length") or 0)
@@ -1687,6 +1693,10 @@ def get_mo_summary():
                 if nk in NORM_PARTS:
                     p_info = PARTS.get(NORM_PARTS[nk])
         if p_info:
+            if strip_qty == 1.0:
+                sq_p = float(p_info.get("strip_per_blank_qty") or p_info.get("strip_qty") or 0)
+                if sq_p > 0:
+                    strip_qty = sq_p
             t = t or float(p_info.get("thickness") or 0)
             l = l or float(p_info.get("length") or 0)
             w = w or float(p_info.get("width") or 0)
@@ -1700,8 +1710,12 @@ def get_mo_summary():
 
         if (not t or not l or not w) and part_no:
             try:
-                db_p = clean_db.get_part(part_no, company_id=company_id)
+                db_p = clean_db.get_part(part_no, company_id=mo_comp)
                 if db_p:
+                    if strip_qty == 1.0:
+                        sq_db = float(db_p.get("strip_per_blank_qty") or db_p.get("strip_qty") or 0)
+                        if sq_db > 0:
+                            strip_qty = sq_db
                     t = t or float(db_p.get("thickness") or 0)
                     l = l or float(db_p.get("length") or 0)
                     w = w or float(db_p.get("width") or 0)
@@ -1723,7 +1737,7 @@ def get_mo_summary():
         if not t and mo_rec:
             t = float(mo_rec.get("thickness") or 0)
         if t > 0 and l > 0 and w > 0:
-            wt = t * l * w * STEEL_DENSITY
+            wt = (t * l * w * STEEL_DENSITY) / max(1.0, strip_qty)
             part_wt_cache[cache_key] = wt
             return wt
         return 0.0
@@ -1752,18 +1766,20 @@ def get_mo_summary():
         stored_yield = float(mo.get("yield_pct") or 0)
 
         # Compute RM sheet unit weight & total RM weight
+        mo_comp = (mo.get("company_id") or mo.get("branch_code") or mo.get("branch")) or (company_id if company_id != "ALL" else "PEPIPL")
         wt_per_sheet = 0.0
         if rm_erp and rm_erp != "-":
-            if rm_erp in rm_wt_cache:
-                wt_per_sheet = rm_wt_cache[rm_erp]
+            rm_cache_k = (rm_erp, mo_comp)
+            if rm_cache_k in rm_wt_cache:
+                wt_per_sheet = rm_wt_cache[rm_cache_k]
             else:
                 try:
-                    rm_db = clean_db.get_rm(rm_erp, branch=company_id, company_id=company_id)
+                    rm_db = clean_db.get_rm(rm_erp, branch=mo_comp, company_id=mo_comp)
                     if rm_db and rm_db.get("weight_per_sheet"):
                         wt_per_sheet = float(rm_db.get("weight_per_sheet") or 0)
                 except Exception:
                     pass
-                rm_wt_cache[rm_erp] = wt_per_sheet
+                rm_wt_cache[rm_cache_k] = wt_per_sheet
         if wt_per_sheet <= 0:
             t = float(mo.get("thickness") or 0)
             l = float(mo.get("length") or 0)
@@ -1800,6 +1816,7 @@ def get_mo_summary():
                 raw_parts = slot_parts
 
         raw_item_map = []
+        seen_part_keys = set()
         if isinstance(raw_parts, list) and len(raw_parts) > 0:
             for item in raw_parts:
                 if isinstance(item, dict):
@@ -1814,7 +1831,9 @@ def get_mo_summary():
                         or item.get("total_qty")
                         or 0
                     )
-                    if p_no and p_no != "-":
+                    dedup_key = (str(p_no).strip().upper(), p_qty, str(item.get("size") or item.get("cut_blank") or ""))
+                    if p_no and p_no != "-" and dedup_key not in seen_part_keys:
+                        seen_part_keys.add(dedup_key)
                         p_entry = {"part_no": p_no, "qty": p_qty}
                         parts_list.append(p_entry)
                         raw_item_map.append((p_entry, item))
