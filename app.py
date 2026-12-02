@@ -1631,7 +1631,7 @@ def list_mos():
 def get_mo_summary():
     """Live MO Production & Material Yield Summary with per-MO RM weight, part weight, and yield %."""
     company_id = session.get("company_id") or request.args.get("company_id") or "PEPIPL"
-    status_filter = (request.args.get("status") or "").strip().upper()
+    status_filter = (request.args.get("status") or "RELEASED").strip().upper()
     q = (request.args.get("q") or "").strip().lower()
 
     mos = MO_ENGINE.list_mos(company_id=company_id)
@@ -1737,9 +1737,12 @@ def get_mo_summary():
     for mo in mos:
         mo_status = str(mo.get("status") or "").upper()
         mo_stage = str(mo.get("current_stage") or "").upper()
-        if status_filter == "RELEASED" and mo_stage != "COMPLETED" and mo_status != "RELEASED_TO_ERP":
+        if "REJECTED" in mo_status:
             continue
-        if status_filter == "PENDING" and (mo_stage == "COMPLETED" or mo_status in ("RELEASED_TO_ERP", "REJECTED")):
+        is_released = (mo_stage == "COMPLETED" or mo_status in ("RELEASED_TO_ERP", "RELEASED", "COMPLETED"))
+        if status_filter == "RELEASED" and not is_released:
+            continue
+        if status_filter == "PENDING" and is_released:
             continue
 
         mo_num = mo.get("mo_number") or mo.get("mo_no") or "-"
