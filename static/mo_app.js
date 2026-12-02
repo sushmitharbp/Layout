@@ -12240,6 +12240,8 @@ window.renderReviewParts = renderReviewParts;
 let currentRygCustomer = "AL"; // "AL" or "VST"
 let currentRygFilter = "ALL";  // "ALL", "BLACK", "RED", "YELLOW", "GREEN", "WHITE"
 let currentRygSearch = "";
+let currentRygDateFrom = "";
+let currentRygDateTo = "";
 let currentRygData = null;
 let rygDataCache = { AL: null, VST: null };
 let activeRygEditingItem = null;
@@ -12383,11 +12385,29 @@ function applyRygDataToUI(data) {
     applyRygFiltersAndRender();
 }
 
+function handleRygDateChange() {
+    currentRygDateFrom = (document.getElementById("rygDateFrom")?.value || "").trim();
+    currentRygDateTo = (document.getElementById("rygDateTo")?.value || "").trim();
+    applyRygFiltersAndRender();
+}
+
+function clearRygDates() {
+    const df = document.getElementById("rygDateFrom");
+    const dt = document.getElementById("rygDateTo");
+    if (df) df.value = "";
+    if (dt) dt.value = "";
+    currentRygDateFrom = "";
+    currentRygDateTo = "";
+    applyRygFiltersAndRender();
+}
+
 function applyRygFiltersAndRender() {
     if (!currentRygData) return;
     const allItems = currentRygData.items || [];
     const q = (currentRygSearch || "").trim().toLowerCase();
     const status = (currentRygFilter || "ALL").toUpperCase();
+    const dFrom = currentRygDateFrom;
+    const dTo = currentRygDateTo;
 
     let filtered = allItems;
     if (status !== "ALL") {
@@ -12398,6 +12418,15 @@ function applyRygFiltersAndRender() {
             const code = (item.rm_code || "").toLowerCase();
             const grade = (item.grade || "").toLowerCase();
             return code.includes(q) || grade.includes(q);
+        });
+    }
+    if (dFrom || dTo) {
+        filtered = filtered.filter(item => {
+            const itemDate = String(item.last_updated || "").slice(0, 10);
+            if (!itemDate) return false;
+            if (dFrom && itemDate < dFrom) return false;
+            if (dTo && itemDate > dTo) return false;
+            return true;
         });
     }
 
@@ -12421,7 +12450,7 @@ function applyRygFiltersAndRender() {
         overall_capacity_pct: filterCapacityPct,
         filtered_count: filtered.length,
         filter_status: status,
-        is_filtered: status !== "ALL" || Boolean(q)
+        is_filtered: status !== "ALL" || Boolean(q) || Boolean(dFrom || dTo)
     };
 
     // 2. Update Top Total Stock KPI Card according to active filter
@@ -12855,16 +12884,28 @@ function showSummaryView() {
     loadSummaryData();
 }
 
+function clearSummaryDates() {
+    const df = document.getElementById("summaryDateFrom");
+    const dt = document.getElementById("summaryDateTo");
+    if (df) df.value = "";
+    if (dt) dt.value = "";
+    loadSummaryData();
+}
+
 async function loadSummaryData() {
     const tbody = document.getElementById("summaryTableBody");
     const q = (document.getElementById("summarySearchInput")?.value || "").trim();
     const status = document.getElementById("summaryStatusFilter")?.value || "";
+    const dateFrom = (document.getElementById("summaryDateFrom")?.value || "").trim();
+    const dateTo = (document.getElementById("summaryDateTo")?.value || "").trim();
     const cid = window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
 
     const params = new URLSearchParams({
         company_id: cid,
         q: q,
-        status: status
+        status: status,
+        date_from: dateFrom,
+        date_to: dateTo
     });
 
     try {
@@ -12986,5 +13027,8 @@ function renderSummaryView(data) {
 
 window.showSummaryView = showSummaryView;
 window.loadSummaryData = loadSummaryData;
+window.clearSummaryDates = clearSummaryDates;
+window.handleRygDateChange = handleRygDateChange;
+window.clearRygDates = clearRygDates;
 
 

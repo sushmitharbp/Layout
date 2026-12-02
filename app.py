@@ -1633,6 +1633,8 @@ def get_mo_summary():
     company_id = session.get("company_id") or request.args.get("company_id") or "PEPIPL"
     status_filter = (request.args.get("status") or "RELEASED").strip().upper()
     q = (request.args.get("q") or "").strip().lower()
+    date_from = (request.args.get("date_from") or "").strip()[:10]
+    date_to = (request.args.get("date_to") or "").strip()[:10]
 
     mos = MO_ENGINE.list_mos(company_id=company_id)
     STEEL_DENSITY = 7.85e-6  # kg per mm^3
@@ -1757,6 +1759,12 @@ def get_mo_summary():
         if status_filter == "RELEASED" and not is_released:
             continue
         if status_filter == "PENDING" and is_released:
+            continue
+
+        mo_date = str(mo.get("date") or str(mo.get("created_at") or "")[:10])[:10]
+        if date_from and (not mo_date or mo_date < date_from):
+            continue
+        if date_to and (not mo_date or mo_date > date_to):
             continue
 
         mo_num = mo.get("mo_number") or mo.get("mo_no") or "-"

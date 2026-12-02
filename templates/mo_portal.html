@@ -682,6 +682,16 @@
                         <input type="text" id="rygSearchInput" placeholder="Search RM Code / Spec..." oninput="handleRygSearch(this.value)" style="height: 36px; padding-left: 32px; border-radius: 6px; border: 1.5px solid #cbd5e1; font-size: 0.82rem; width: 190px;">
                     </div>
 
+                    <div style="display: flex; align-items: center; gap: 6px; background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 6px; padding: 0 8px; height: 36px;">
+                        <i class="fa-regular fa-calendar" style="color: #64748b; font-size: 0.8rem;"></i>
+                        <input type="date" id="rygDateFrom" onchange="handleRygDateChange()" title="From Date" style="border: none; background: transparent; font-size: 0.78rem; color: #1e293b; outline: none;">
+                        <span style="color: #94a3b8; font-size: 0.75rem;">to</span>
+                        <input type="date" id="rygDateTo" onchange="handleRygDateChange()" title="To Date" style="border: none; background: transparent; font-size: 0.78rem; color: #1e293b; outline: none;">
+                        <button type="button" onclick="clearRygDates()" title="Clear Date Filter" style="border: none; background: transparent; color: #94a3b8; cursor: pointer; padding: 2px 4px; font-size: 0.78rem;">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
+
                     <button class="btn btn-icon" onclick="reloadRygData()" title="Refresh / Sync ERP Stock" style="height: 36px; width: 36px; border-radius: 6px; border: 1.5px solid #cbd5e1; background: #fff; cursor: pointer;">
                         <i class="fa-solid fa-rotate"></i>
                     </button>
@@ -849,6 +859,15 @@
                     <div class="search-input-wrap" style="position: relative;">
                         <i class="fa-solid fa-magnifying-glass" style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #94a3b8; font-size: 0.85rem;"></i>
                         <input type="text" id="summarySearchInput" placeholder="Search MO#, Part, RM..." oninput="loadSummaryData()" style="height: 36px; padding-left: 32px; border-radius: 6px; border: 1.5px solid #cbd5e1; font-size: 0.82rem; width: 210px;">
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 6px; background: #ffffff; border: 1.5px solid #cbd5e1; border-radius: 6px; padding: 0 8px; height: 36px;">
+                        <i class="fa-regular fa-calendar" style="color: #64748b; font-size: 0.8rem;"></i>
+                        <input type="date" id="summaryDateFrom" onchange="loadSummaryData()" title="From Date" style="border: none; background: transparent; font-size: 0.78rem; color: #1e293b; outline: none;">
+                        <span style="color: #94a3b8; font-size: 0.75rem;">to</span>
+                        <input type="date" id="summaryDateTo" onchange="loadSummaryData()" title="To Date" style="border: none; background: transparent; font-size: 0.78rem; color: #1e293b; outline: none;">
+                        <button type="button" onclick="clearSummaryDates()" title="Clear Date Filter" style="border: none; background: transparent; color: #94a3b8; cursor: pointer; padding: 2px 4px; font-size: 0.78rem;">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
                     </div>
                     <select id="summaryStatusFilter" onchange="loadSummaryData()" style="height: 36px; border-radius: 6px; border: 1.5px solid #cbd5e1; font-size: 0.82rem; padding: 0 10px; background: #ffffff; color: #1e293b; font-weight: 600;">
                         <option value="RELEASED" selected>Released to ERP Only</option>
@@ -2650,7 +2669,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
     <!-- Scripts -->
-    <script src="/static/mo_app.js?v=161"></script>
+    <script src="/static/mo_app.js?v=162"></script>
     <script src="/static/mo_chat_widget.js?v=3"></script>
 </body>
 

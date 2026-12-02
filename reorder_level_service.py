@@ -344,18 +344,23 @@ class ReorderLevelService:
             if code in self.custom_stocks:
                 sheet_stock = self.custom_stocks[code]
                 stock_source = "Live User Update"
+                last_updated = getattr(self, "custom_stock_dates", {}).get(code) or datetime.now().strftime("%Y-%m-%d")
             elif erp_item and erp_item.get("available_sheets") is not None:
                 sheet_stock = float(erp_item.get("available_sheets") or 0)
                 stock_source = "Tara ERP Live"
+                last_updated = str(erp_item.get("updated_at") or erp_item.get("date") or (db_rm_map.get(k, {}) or {}).get("updated_at") or (db_rm_map.get(k, {}) or {}).get("created_at") or "")[:10]
             elif k in db_rm_map and db_rm_map[k].get("available_sheets") is not None:
                 sheet_stock = float(db_rm_map[k].get("available_sheets") or 0)
                 stock_source = "Supabase Store"
+                last_updated = str(db_rm_map[k].get("updated_at") or db_rm_map[k].get("created_at") or "")[:10]
             elif code in baseline_map:
                 sheet_stock = float(baseline_map[code])
                 stock_source = "ERP Snapshot (Nov 17)"
+                last_updated = "2026-11-17"
             else:
                 sheet_stock = 0.0
                 stock_source = "Out of Stock"
+                last_updated = str((db_rm_map.get(k, {}) or {}).get("updated_at") or (db_rm_map.get(k, {}) or {}).get("created_at") or "")[:10]
 
             # Compute Stock in KGS
             stock_in_kgs = round(sheet_stock * wt_per_sheet, 2)
@@ -375,6 +380,7 @@ class ReorderLevelService:
                 "sheet_stock": sheet_stock,
                 "stock_in_kgs": stock_in_kgs,
                 "stock_source": stock_source,
+                "last_updated": last_updated,
                 "status": eval_res["status"],
                 "status_label": eval_res["label"],
                 "ratio": eval_res["ratio"],
