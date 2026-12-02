@@ -3791,6 +3791,21 @@ function renderReviewPartDetails(mo) {
         totalBlanks += nBlanks;
 
         let yPct = p.yield_pct || (p.yield ? `${p.yield}%` : '');
+        if (!yPct && isMulti && pSize && pSize !== '-') {
+            const pDims = parseDimString(pSize, p.thickness || mo.thickness || 0);
+            let sL = parseFloat(mo.length || 0);
+            let sW = parseFloat(mo.width || 0);
+            if ((!sL || !sW) && mo.rm_erp) {
+                const rmNums = (String(mo.rm_erp).match(/[\d.]+/g) || []).map(Number).filter(n => n > 50);
+                if (rmNums.length >= 2) { sL = rmNums[0]; sW = rmNums[1]; }
+            }
+            if (pDims.l > 0 && pDims.w > 0 && sL > 0 && sW > 0) {
+                const partShare = ((pDims.l * pDims.w * nBlanks) / (sL * sW)) * 100;
+                if (partShare > 0 && partShare <= 100) {
+                    yPct = `${partShare.toFixed(1)}%`;
+                }
+            }
+        }
         if (!yPct) {
             yPct = (mo.yield_pct !== undefined && mo.yield_pct !== null) ? `${mo.yield_pct}%` : '-';
         }
@@ -10740,6 +10755,9 @@ async function applyCutOptimizerResults() {
                         const rIdx = parseInt(targetRow.id.replace("modalAddPartRow_", ""), 10);
                         const noInp = targetRow.querySelector(".add-part-no");
                         const gradeInp = targetRow.querySelector(".add-part-grade");
+                        const lenInp = targetRow.querySelector(".add-part-len");
+                        const widInp = targetRow.querySelector(".add-part-wid");
+                        const sizeInp = targetRow.querySelector(".add-part-size");
                         const thickInp = targetRow.querySelector(".add-part-thick");
                         const stripInp = targetRow.querySelector(".add-part-strip");
                         const offtakeInp = targetRow.querySelector(".add-part-offtake");
