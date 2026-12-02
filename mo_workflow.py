@@ -1565,7 +1565,8 @@ class MOWorkflowEngine:
                         dim_desc = eb_r.get("dim") or eb_r.get("name") or "Offcut"
                         qty = float(eb_r.get("available_qty") or eb_r.get("initial_qty") or 1)
                         wt = float(eb_r.get("weight_kg") or 0)
-                        clean_db.log_endbit_batch(mo_id, dim_desc, qty, wt)
+                        eb_comp = mo_record.get("company_id") or mo_record.get("branch_code") or "PEPIPL"
+                        clean_db.log_endbit_batch(mo_id, dim_desc, qty, wt, company_id=eb_comp)
                     except Exception as e:
                         print(f"[MO Workflow] Supabase endbit log error: {e}")
             else:
@@ -1695,21 +1696,42 @@ class MOWorkflowEngine:
                     timeout=5
                 )
                 if res.status_code == 200:
+                    mo_comp_map = {}
+                    try:
+                        for m in self.list_mos():
+                            m_no = m.get("mo_number") or m.get("mo_no")
+                            m_cid = (m.get("company_id") or m.get("branch_code") or "").strip().upper()
+                            if m_no and m_cid:
+                                mo_comp_map[str(m_no).strip()] = m_cid
+                    except Exception:
+                        pass
+
                     for r in res.json():
                         qty = float(r.get("quantity") or 0)
                         eb_desc = r.get("endbit") or ""
                         nums = [float(x) for x in re.findall(r'[\d\.]+', eb_desc) if float(x) > 0]
-                        thk = nums[0] if len(nums) > 0 else 0
+                        if len(nums) >= 3:
+                            s_nums = sorted(nums[:3])
+                            thk, wid, length = s_nums[0], s_nums[1], s_nums[2]
+                        elif len(nums) == 2:
+                            s_nums = sorted(nums)
+                            thk, wid, length = 0, s_nums[0], s_nums[1]
+                        else:
+                            thk, wid, length = (nums[0] if nums else 0), 0, 0
+                        m_no = str(r.get("mo_no") or "-").strip()
+                        resolved_cid = mo_comp_map.get(m_no) or r.get("company_id") or "PEPIPL"
                         all_ebs.append({
                             "id": r.get("id"),
                             "endbit_id": f"EB-{r.get('id')}",
-                            "company_id": r.get("company_id") or "PEI2",
-                            "branch_code": r.get("branch_code") or r.get("company_id") or "PEI2",
-                            "mo_number": r.get("mo_no") or "-",
-                            "source_mo_number": r.get("mo_no") or "-",
+                            "company_id": resolved_cid,
+                            "branch_code": r.get("branch_code") or resolved_cid,
+                            "mo_number": m_no or "-",
+                            "source_mo_number": m_no or "-",
                             "name": eb_desc or f"Endbit #{r.get('id')}",
                             "dim": eb_desc or "-",
                             "thickness": thk,
+                            "length": length,
+                            "width": wid,
                             "grade": eb_desc.split("-")[1] if "-" in eb_desc else "YS",
                             "available_qty": qty,
                             "initial_qty": qty,
@@ -1727,7 +1749,8 @@ class MOWorkflowEngine:
         filtered = all_ebs
         if company_id:
             c_id = str(company_id).strip().upper()
-            filtered = [e for e in filtered if (e.get("company_id") or "PEI2").strip().upper() == c_id]
+            if c_id != "ALL":
+                filtered = [e for e in filtered if (e.get("company_id") or "PEPIPL").strip().upper() == c_id]
         if status and status.upper() != "ALL":
             filtered = [e for e in filtered if (e.get("status") or "").upper() == status.upper()]
         if grade:

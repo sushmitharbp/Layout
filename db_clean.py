@@ -1325,7 +1325,7 @@ def log_endbit_batch(mo_no, endbit_desc, quantity, weight, endbit_id_num=None, c
         return None
     url = f"{SUPABASE_URL}/rest/v1/endbits"
     eb_id = endbit_id_num or get_next_id("endbits")
-    c_id = company_id or "PEI2"
+    c_id = company_id or "PEPIPL"
     payload = {
         "id": eb_id,
         "company_id": c_id,
