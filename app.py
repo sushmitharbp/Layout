@@ -1669,7 +1669,13 @@ def get_mo_summary():
                 w = w or float(bs_item.get("width") or 0)
             elif isinstance(bs_item, str) and (not l or not w):
                 nums = [float(x) for x in re.findall(r'[\d.]+', bs_item)]
-                if len(nums) >= 2:
+                if len(nums) >= 3:
+                    parsed_b = _parse_dims_from_str(bs_item)
+                    if parsed_b:
+                        t = t or parsed_b[0]
+                        l = l or parsed_b[1]
+                        w = w or parsed_b[2]
+                elif len(nums) == 2:
                     l = l or nums[0]
                     w = w or nums[1]
 
@@ -1700,8 +1706,15 @@ def get_mo_summary():
                     l = l or float(db_p.get("length") or 0)
                     w = w or float(db_p.get("width") or 0)
                     if (not l or not w) and db_p.get("part_size"):
-                        nums = [float(x) for x in re.findall(r'[\d.]+', str(db_p.get("part_size")))]
-                        if len(nums) >= 2:
+                        p_sz_str = str(db_p.get("part_size"))
+                        nums = [float(x) for x in re.findall(r'[\d.]+', p_sz_str)]
+                        if len(nums) >= 3:
+                            parsed_p = _parse_dims_from_str(p_sz_str)
+                            if parsed_p:
+                                t = t or parsed_p[0]
+                                l = l or parsed_p[1]
+                                w = w or parsed_p[2]
+                        elif len(nums) == 2:
                             l = l or nums[0]
                             w = w or nums[1]
             except Exception:
@@ -1817,12 +1830,18 @@ def get_mo_summary():
             p_item["part_weight_kg"] = p_item_wt
             calc_part_wt += p_item_wt
 
-        # Conserve physical mass: if part weight unavailable or outlier qty, derive from yield_pct * rm_weight
-        if rm_weight_kg > 0 and (calc_part_wt <= 0 or calc_part_wt > rm_weight_kg * 1.05):
+        # Conserve physical mass: part weight can never exceed RM weight
+        if rm_weight_kg <= 0:
+            if calc_part_wt > 0 and 0 < stored_yield <= 100:
+                rm_weight_kg = round(calc_part_wt / (stored_yield / 100.0), 2)
+                part_weight_kg = round(calc_part_wt, 2)
+            else:
+                part_weight_kg = 0.0
+        elif calc_part_wt <= 0 or calc_part_wt > rm_weight_kg:
             if 0 < stored_yield <= 100:
                 part_weight_kg = round(rm_weight_kg * (stored_yield / 100.0), 2)
             else:
-                part_weight_kg = round(calc_part_wt, 2)
+                part_weight_kg = min(round(calc_part_wt, 2), rm_weight_kg)
         else:
             part_weight_kg = round(calc_part_wt, 2)
 
