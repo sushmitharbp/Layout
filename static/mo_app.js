@@ -13156,6 +13156,13 @@ async function printMoByNumber(moNumber) {
     await printMoOrder(mo);
 }
 
+function isReleasedMo(mo) {
+    if (!mo) return false;
+    const st = String(mo.status || "").toUpperCase();
+    const sg = String(mo.current_stage || "").toUpperCase();
+    return st === "RELEASED_TO_ERP" || st === "RELEASED" || st === "COMPLETED" || sg === "COMPLETED";
+}
+
 async function printMoOrder(moOverride = null) {
     const mo = moOverride || activeReviewMo;
     if (!mo) {
