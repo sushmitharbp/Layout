@@ -608,6 +608,9 @@ function renderOrders() {
                                 <i class="fa-solid fa-ban"></i> Cancel
                             </button>
                         ` : ''}
+                        <button class="btn btn-secondary btn-sm" onclick="printMoByNumber('${escapeHtml(mo.mo_number)}')" title="Print MO with Layout Image">
+                            <i class="fa-solid fa-print"></i>
+                        </button>
                         <button class="btn ${actionBtnClass}" onclick="openReviewModal('${escapeHtml(mo.mo_number)}')">
                             ${actionBtnText}
                         </button>
@@ -12927,7 +12930,10 @@ async function loadSummaryData() {
     }
 }
 
+let lastSummaryData = null;
+
 function renderSummaryView(data) {
+    lastSummaryData = data || null;
     const sum = (data && data.summary) || {};
     const rows = (data && data.rows) || [];
 
@@ -13025,9 +13031,277 @@ function renderSummaryView(data) {
     if (fYield) fYield.textContent = `${monthlyYield.toFixed(2)}%`;
 }
 
+function downloadSummaryCsv() {
+    const rows = (lastSummaryData && lastSummaryData.rows) || [];
+    const sum = (lastSummaryData && lastSummaryData.summary) || {};
+    if (!rows.length) {
+        alert("No Summary data available to export.");
+        return;
+    }
+    const headers = ["MO Number", "ERP MO #", "Date", "Status", "Parts & Qty", "RM Code", "Grade", "Sheets Used", "RM Weight (kg)", "Part Weight (kg)", "Scrap Weight (kg)", "Yield %"];
+    const lines = [headers.join(",")];
+    rows.forEach(r => {
+        const partsStr = (r.parts || []).map(p => `${p.part_no || "-"} (${p.qty || 0})`).join(" | ");
+        const vals = [
+            r.mo_number || "",
+            r.erp_mo_number || "",
+            r.date || "",
+            r.status || "",
+            partsStr,
+            r.rm_erp || "",
+            r.grade || "",
+            r.sheets_used ?? 0,
+            r.rm_weight_kg ?? 0,
+            r.part_weight_kg ?? 0,
+            r.scrap_weight_kg ?? 0,
+            r.yield_pct ?? 0
+        ].map(v => `"${String(v).replace(/"/g, '""')}"`);
+        lines.push(vals.join(","));
+    });
+    lines.push([
+        `"TOTAL (${sum.total_mos ?? rows.length} MOs)"`, '""', '""', '""', '""', '""', '""',
+        `"${sum.total_sheets ?? 0}"`,
+        `"${sum.total_rm_weight_kg ?? 0}"`,
+        `"${sum.total_part_weight_kg ?? 0}"`,
+        `"${sum.scrap_weight_kg ?? 0}"`,
+        `"${sum.monthly_yield_pct ?? 0}%"`
+    ].join(","));
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `mo_yield_summary_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+}
+
+function downloadSummaryPdf() {
+    const rows = (lastSummaryData && lastSummaryData.rows) || [];
+    const sum = (lastSummaryData && lastSummaryData.summary) || {};
+    if (!rows.length) {
+        alert("No Summary data available to download.");
+        return;
+    }
+    const jspdfLib = window.jspdf;
+    if (!jspdfLib || !jspdfLib.jsPDF) {
+        alert("PDF library not loaded yet. Please try CSV export or refresh the page.");
+        return;
+    }
+    const doc = new jspdfLib.jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+    doc.setFontSize(14);
+    doc.text("MO Production & Material Yield Summary", 14, 14);
+    doc.setFontSize(9);
+    doc.text(
+        `Generated: ${new Date().toLocaleString()} | Total MOs: ${sum.total_mos ?? rows.length} | Sheets: ${sum.total_sheets ?? 0} | RM Weight: ${sum.total_rm_weight_kg ?? 0} kg | Part Weight: ${sum.total_part_weight_kg ?? 0} kg | Scrap: ${sum.scrap_weight_kg ?? 0} kg | Monthly Yield: ${sum.monthly_yield_pct ?? 0}%`,
+        14, 21
+    );
+    const body = rows.map(r => [
+        r.mo_number || "-",
+        r.date || "-",
+        (r.parts || []).map(p => `${p.part_no || "-"} (${p.qty || 0})`).join(", "),
+        r.rm_erp || "-",
+        String(r.sheets_used ?? 0),
+        String(r.rm_weight_kg ?? 0),
+        String(r.part_weight_kg ?? 0),
+        String(r.scrap_weight_kg ?? 0),
+        `${Number(r.yield_pct ?? 0).toFixed(2)}%`
+    ]);
+    if (typeof doc.autoTable === "function") {
+        doc.autoTable({
+            startY: 26,
+            head: [["MO #", "Date", "Parts & Qty", "RM Code", "Sheets", "RM Wt (kg)", "Part Wt (kg)", "Scrap (kg)", "Yield %"]],
+            body: body,
+            styles: { fontSize: 8, cellPadding: 2 },
+            headStyles: { fillColor: [15, 23, 42] }
+        });
+    }
+    doc.save(`mo_yield_summary_${new Date().toISOString().slice(0, 10)}.pdf`);
+}
+
+async function printMoByNumber(moNumber) {
+    if (!moNumber) return;
+    let mo = allOrders.find(o => o.mo_number === moNumber) || (activeReviewMo && activeReviewMo.mo_number === moNumber ? activeReviewMo : null);
+    try {
+        const res = await fetch(`/api/mo/${encodeURIComponent(moNumber)}`);
+        if (res.ok) mo = await res.json();
+    } catch (_) {}
+    if (!mo) {
+        alert("Material Order details not found for printing.");
+        return;
+    }
+    printMoOrder(mo);
+}
+
+function printMoOrder(moOverride = null) {
+    const mo = moOverride || activeReviewMo;
+    if (!mo) {
+        alert("No Material Order selected to print.");
+        return;
+    }
+
+    const parts = Array.isArray(mo.parts) && mo.parts.length > 0
+        ? mo.parts
+        : (Array.isArray(mo.parts_produced) && mo.parts_produced.length > 0
+            ? mo.parts_produced
+            : [{ part_no: mo.part_no || "-", base_part: mo.base_part || "-", size: `${mo.thickness || "-"} × ${mo.length || "-"} × ${mo.width || "-"}`, target_qty: mo.target_qty || 0, blank_qty: mo.blanks_per_sheet || "-" }]);
+
+    const isStd = mo.is_standard_layout !== false && String(mo.is_standard_layout).toLowerCase() !== "false";
+    const docUrl = mo.layout_doc_url || "";
+    const isDocImg = Boolean(docUrl) && (/\.(png|jpe?g|svg|webp|gif)(\?.*)?$/i.test(mo.layout_doc_filename || docUrl) || String(docUrl).startsWith("data:image/"));
+    const stdImgUrl = mo.image_url || mo.layout_record?.image_url || "";
+
+    const layoutImages = [];
+    if (isDocImg) layoutImages.push({ label: mo.layout_doc_filename || "Attached Layout Image", url: docUrl });
+    if (stdImgUrl && stdImgUrl !== docUrl) layoutImages.push({ label: "Standardized CAD Layout Drawing", url: stdImgUrl });
+
+    const partsRowsHtml = parts.map((p, idx) => `
+        <tr>
+            <td>${idx + 1}</td>
+            <td><strong>${escapeHtml(p.part_no || mo.part_no || "-")}</strong></td>
+            <td>${escapeHtml(p.base_part || mo.base_part || "-")}</td>
+            <td>${escapeHtml(p.size || p.cut_blank || "-")}</td>
+            <td style="text-align:right;"><strong>${Number(p.qty || p.target_qty || p.no_of_parts || 0).toLocaleString("en-IN")}</strong></td>
+            <td style="text-align:right;">${escapeHtml(String(p.blank_qty || p.blanks_per_sheet || "-"))}</td>
+        </tr>
+    `).join("");
+
+    const trailRowsHtml = (mo.audit_trail || []).map(t => `
+        <tr>
+            <td>${escapeHtml(t.actor_name || t.actor_role || "-")}</td>
+            <td><strong>${escapeHtml(t.action || "-")}</strong></td>
+            <td>${escapeHtml(t.stage || "-")}</td>
+            <td>${escapeHtml(formatDate(t.timestamp))}</td>
+            <td>${escapeHtml(t.remarks || "")}</td>
+        </tr>
+    `).join("");
+
+    const imagesHtml = layoutImages.length > 0
+        ? layoutImages.map(img => `
+            <div class="layout-img-box">
+                <div class="layout-img-title">${escapeHtml(img.label)}</div>
+                <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.label)}">
+            </div>
+        `).join("")
+        : (docUrl
+            ? `<div class="note-box">Attached Layout Document: <strong>${escapeHtml(mo.layout_doc_filename || docUrl)}</strong></div>`
+            : `<div class="note-box">No layout image attached to this Material Order.</div>`);
+
+    const printWin = window.open("", "_blank", "width=980,height=780");
+    if (!printWin) {
+        alert("Popup blocked! Please allow popups for this site to print the Material Order.");
+        return;
+    }
+
+    printWin.document.open();
+    printWin.document.write(`<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>MO Print — ${escapeHtml(mo.mo_number || "Material Order")}</title>
+<style>
+    @page { size: A4; margin: 12mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; padding: 16px; font-size: 12px; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 14px; }
+    .header h1 { margin: 0; font-size: 18px; }
+    .header p { margin: 3px 0 0 0; color: #475569; font-size: 11px; }
+    .meta-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+    .meta-card { border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 10px; background: #f8fafc; }
+    .meta-card .lbl { font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; }
+    .meta-card .val { font-size: 13px; font-weight: 700; margin-top: 2px; word-break: break-word; }
+    h2 { font-size: 13px; margin: 14px 0 6px 0; border-left: 3px solid #0284c7; padding-left: 8px; text-transform: uppercase; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; font-size: 11px; }
+    th { background: #f1f5f9; font-weight: 700; }
+    .layout-img-box { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; text-align: center; margin-bottom: 10px; page-break-inside: avoid; }
+    .layout-img-title { font-weight: 700; font-size: 11px; color: #334155; margin-bottom: 8px; text-align: left; }
+    .layout-img-box img { max-width: 100%; max-height: 380px; object-fit: contain; }
+    .note-box { border: 1px dashed #cbd5e1; padding: 10px; border-radius: 6px; color: #475569; margin-bottom: 10px; }
+    .sign-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 24px; page-break-inside: avoid; }
+    .sign-box { border-top: 1px solid #475569; padding-top: 6px; font-size: 11px; color: #334155; text-align: center; }
+    .no-print { margin-bottom: 12px; text-align: right; }
+    @media print { .no-print { display: none; } body { padding: 0; } }
+</style>
+</head>
+<body>
+    <div class="no-print">
+        <button onclick="window.print()" style="padding: 8px 16px; background: #0f172a; color: #fff; border: none; border-radius: 6px; font-weight: 700; cursor: pointer;">Print Now</button>
+    </div>
+    <div class="header">
+        <div>
+            <h1>Material Order (MO) Production Sheet</h1>
+            <p>MO #: <strong>${escapeHtml(mo.mo_number || "-")}</strong>${mo.erp_mo_number ? ` &nbsp;|&nbsp; ERP MO #: <strong>${escapeHtml(mo.erp_mo_number)}</strong>` : ""}</p>
+        </div>
+        <div style="text-align: right;">
+            <div><strong>Status:</strong> ${escapeHtml(mo.status || "-")}</div>
+            <div style="font-size: 11px; color: #475569;">Date: ${escapeHtml(formatMoDate(mo.created_at) || mo.date || "-")}</div>
+        </div>
+    </div>
+
+    <div class="meta-grid">
+        <div class="meta-card"><div class="lbl">RM ERP Code</div><div class="val">${escapeHtml(mo.rm_erp || "-")}</div></div>
+        <div class="meta-card"><div class="lbl">Grade &amp; Sheets</div><div class="val">${escapeHtml(mo.grade || "-")} • ${Number(mo.sheets_required || 1)} Sheets</div></div>
+        <div class="meta-card"><div class="lbl">Material Yield %</div><div class="val">${mo.yield_pct ? `${Number(mo.yield_pct).toFixed(2)}%` : "-"}</div></div>
+        <div class="meta-card"><div class="lbl">Layout Type</div><div class="val">${isStd ? "Standard" : "Non-Standard"}${mo.layout_name ? ` (${escapeHtml(mo.layout_name)})` : ""}</div></div>
+    </div>
+
+    <h2>Manufactured Parts</h2>
+    <table>
+        <thead><tr><th>#</th><th>Part Number</th><th>Base Part</th><th>Blank Size</th><th style="text-align:right;">Qty</th><th style="text-align:right;">Blanks/Sheet</th></tr></thead>
+        <tbody>${partsRowsHtml}</tbody>
+    </table>
+
+    <h2>Cutting Layout Image</h2>
+    ${imagesHtml}
+
+    ${trailRowsHtml ? `
+        <h2>Approval &amp; Activity History</h2>
+        <table>
+            <thead><tr><th>Role / User</th><th>Action</th><th>Stage</th><th>Timestamp</th><th>Remarks</th></tr></thead>
+            <tbody>${trailRowsHtml}</tbody>
+        </table>
+    ` : ""}
+
+    <div class="sign-grid">
+        <div class="sign-box">Prepared By (Shearing)</div>
+        <div class="sign-box">Reviewed By (Krysalis / Purchase)</div>
+        <div class="sign-box">Approved &amp; Released (ERP)</div>
+    </div>
+</body>
+</html>`);
+    printWin.document.close();
+
+    const imgs = Array.from(printWin.document.images || []);
+    if (imgs.length === 0) {
+        setTimeout(() => { try { printWin.focus(); printWin.print(); } catch (_) {} }, 250);
+    } else {
+        let done = 0;
+        const trigger = () => {
+            done += 1;
+            if (done >= imgs.length) {
+                setTimeout(() => { try { printWin.focus(); printWin.print(); } catch (_) {} }, 250);
+            }
+        };
+        imgs.forEach(im => {
+            if (im.complete) trigger();
+            else {
+                im.addEventListener("load", trigger);
+                im.addEventListener("error", trigger);
+            }
+        });
+        setTimeout(() => { if (done < imgs.length) { try { printWin.focus(); printWin.print(); } catch (_) {} } }, 2500);
+    }
+}
+
 window.showSummaryView = showSummaryView;
 window.loadSummaryData = loadSummaryData;
 window.clearSummaryDates = clearSummaryDates;
+window.downloadSummaryCsv = downloadSummaryCsv;
+window.downloadSummaryPdf = downloadSummaryPdf;
+window.printMoOrder = printMoOrder;
+window.printMoByNumber = printMoByNumber;
 window.handleRygDateChange = handleRygDateChange;
 window.clearRygDates = clearRygDates;
 

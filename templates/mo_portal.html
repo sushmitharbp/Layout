@@ -877,6 +877,12 @@
                     <button type="button" class="btn btn-icon" onclick="loadSummaryData()" title="Refresh Live Summary" style="height: 36px; width: 36px; border-radius: 6px; border: 1.5px solid #cbd5e1; background: #fff; cursor: pointer;">
                         <i class="fa-solid fa-rotate"></i>
                     </button>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="downloadSummaryPdf()" title="Download Summary PDF Report" style="height: 36px; display: inline-flex; align-items: center; gap: 6px;">
+                        <i class="fa-solid fa-file-pdf"></i> Download PDF
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="downloadSummaryCsv()" title="Export Summary CSV" style="height: 36px; display: inline-flex; align-items: center; gap: 6px; border: 1.5px solid #cbd5e1;">
+                        <i class="fa-solid fa-file-csv"></i> CSV
+                    </button>
                 </div>
             </div>
 
@@ -1666,7 +1672,10 @@
                 </div>
             </div>
 
-            <div class="mo-modal-footer">
+            <div class="mo-modal-footer" style="justify-content: space-between;">
+                <button type="button" class="btn btn-primary" onclick="printMoOrder()" title="Print Material Order with attached layout image" style="background: #0f172a; border-color: #0f172a;">
+                    <i class="fa-solid fa-print"></i> Print MO (with Layout)
+                </button>
                 <button type="button" class="btn btn-secondary" onclick="closeReviewModal()">Close</button>
             </div>
         </div>
@@ -2669,7 +2678,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
     <!-- Scripts -->
-    <script src="/static/mo_app.js?v=162"></script>
+    <script src="/static/mo_app.js?v=163"></script>
     <script src="/static/mo_chat_widget.js?v=3"></script>
 </body>
 
