@@ -3124,6 +3124,33 @@ def erp_get_cutting_orders():
     return jsonify({"success": True, **res})
 
 
+@app.route("/api/erp/stock-details", methods=["GET"])
+def erp_get_stock_details():
+    """Fetches all item stock details (Main, WIP, Shearing, FG & WIP stores) from Tara ERP PEPIPL_API/Stock_Details/"""
+    from tara_erp_client import tara_erp_client
+    item_code = request.args.get("item_code") or request.args.get("q") or ""
+    branch = request.args.get("branch") or session.get("company_id") or "PEPIPL"
+    store = request.args.get("store") or ""
+    category = request.args.get("category") or ""
+    include_zero = str(request.args.get("include_zero", "true")).lower() not in ("false", "0", "no")
+    refresh = str(request.args.get("refresh", "false")).lower() in ("true", "1", "yes")
+    items = tara_erp_client.fetch_stock_details(
+        item_code=item_code or None,
+        branch_code=branch,
+        store_filter=store or None,
+        category_filter=category or None,
+        include_zero_stock=include_zero,
+        force_refresh=refresh
+    )
+    total_onhand = sum(float(i.get("onhand_stock") or 0) for i in items)
+    return jsonify({
+        "success": True,
+        "count": len(items),
+        "total_onhand_stock": total_onhand,
+        "items": items
+    })
+
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)
 

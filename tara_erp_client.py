@@ -71,6 +71,12 @@ class TaraERPClient:
         self._rm_cache_ts: float = 0.0
         self._cache_ttl = 60.0
 
+        # Cache for API 3: Stock_Details/ (TTL: 120s)
+        self._stock_cache: List[Dict[str, Any]] = []
+        self._stock_cache_ts: float = 0.0
+        self._stock_cache_ttl = 120.0
+        self.session = requests.Session()
+
     def get_access_token(self, force_refresh: bool = False) -> str:
         """Fetches a valid OAuth 2.0 Bearer token, refreshing if expired."""
         now = time.time()
@@ -346,6 +352,113 @@ class TaraERPClient:
             "total_sets": total_sets,
             "total_parent_qty": total_parent_qty,
             "orders": matched_items
+        }
+
+    # =========================================================================
+    # API 3: All Item Stock Details (PEPIPL-API Stock_Details/)
+    # =========================================================================
+
+    def fetch_stock_details(
+        self,
+        item_code: Optional[str] = None,
+        branch_code: Optional[str] = None,
+        store_filter: Optional[str] = None,
+        category_filter: Optional[str] = None,
+        include_zero_stock: bool = True,
+        force_refresh: bool = False
+    ) -> List[Dict[str, Any]]:
+        """
+        Fetches all item stock details from Tara ERP PEPIPL_API/Stock_Details/ endpoint.
+        Columns: item_code, item_desc, store_code, store_desc (WIP Stores, Shearing Store,
+        FG & WIP Stores, Main Stores), onhand_stock, item_category_code, item_category_desc,
+        branch_code, branch_name.
+        """
+        now = time.time()
+        if not force_refresh and self._stock_cache and (now - self._stock_cache_ts < self._stock_cache_ttl):
+            raw_items = self._stock_cache
+        else:
+            raw_items = []
+            headers = self._get_headers()
+            offset = 0
+            page_limit = 500
+            while True:
+                url = f"{self.base_url}/Stock_Details/?limit={page_limit}&offset={offset}"
+                try:
+                    res = self.session.get(url, headers=headers, timeout=self.timeout)
+                    if res.status_code == 401:
+                        headers = {"Authorization": f"Bearer {self.get_access_token(force_refresh=True)}", "Accept": "application/json"}
+                        res = self.session.get(url, headers=headers, timeout=self.timeout)
+                    if res.status_code != 200:
+                        logger.warning(f"[Tara ERP] Stock_Details status {res.status_code}: {res.text[:200]}")
+                        break
+                    data = res.json()
+                    page_items = data.get("items", [])
+                    if not page_items:
+                        break
+                    raw_items.extend(page_items)
+                    if not data.get("hasMore") or len(page_items) < page_limit:
+                        break
+                    offset += page_limit
+                    if offset >= 25000:
+                        break
+                except Exception as e:
+                    logger.error(f"[Tara ERP] Stock_Details fetch error at offset {offset}: {e}")
+                    break
+
+            if raw_items:
+                self._stock_cache = raw_items
+                self._stock_cache_ts = now
+
+        req_branch = (branch_code or "").strip().upper()
+        req_store = (store_filter or "").strip().lower()
+        req_cat = (category_filter or "").strip().lower()
+        req_item = (item_code or "").strip().lower()
+        req_item_alnum = re.sub(r'[^a-z0-9]', '', req_item)
+
+        results = []
+        for it in raw_items:
+            store_desc = str(it.get("store_desc") or "").strip()
+            if store_desc.lower() in EXCLUDED_STORES:
+                continue
+            br = str(it.get("branch_code") or "").strip().upper()
+            if req_branch and req_branch != "ALL" and br != req_branch:
+                continue
+            if req_store and req_store not in store_desc.lower():
+                continue
+            cat_desc = str(it.get("item_category_desc") or "").strip()
+            if req_cat and req_cat not in cat_desc.lower():
+                continue
+            qty = float(it.get("onhand_stock") or 0)
+            if not include_zero_stock and qty <= 0:
+                continue
+            code_str = str(it.get("item_code") or "").strip()
+            desc_str = str(it.get("item_desc") or "").strip()
+            if req_item:
+                code_alnum = re.sub(r'[^a-z0-9]', '', code_str.lower())
+                if req_item not in code_str.lower() and req_item not in desc_str.lower() and req_item_alnum not in code_alnum:
+                    continue
+            results.append(it)
+
+        return results
+
+    def get_item_stock_summary(self, item_code: str, branch_code: Optional[str] = None) -> Dict[str, Any]:
+        """Aggregates on-hand stock across all non-rejection stores for a given item_code."""
+        matches = self.fetch_stock_details(item_code=item_code, branch_code=branch_code, include_zero_stock=True)
+        total_qty = sum(float(m.get("onhand_stock") or 0) for m in matches)
+        stores = []
+        for m in matches:
+            stores.append({
+                "store_code": m.get("store_code"),
+                "store_desc": m.get("store_desc"),
+                "onhand_stock": float(m.get("onhand_stock") or 0),
+                "item_category_desc": m.get("item_category_desc"),
+                "branch_code": m.get("branch_code")
+            })
+        return {
+            "item_code": item_code,
+            "total_onhand_stock": total_qty,
+            "store_count": len(stores),
+            "stores": stores
         }
 
 
