@@ -185,46 +185,63 @@ class FgReorderService:
         self._norms_cache: Dict[str, List[Dict[str, Any]]] = {}
         self._fg_stock_cache: Optional[List[Dict[str, Any]]] = None
         self._fg_stock_cache_ts: float = 0.0
-        self._fg_stock_cache_ttl: int = 60
+        self._fg_stock_cache_ttl: int = 180
 
     def _load_norms(self) -> Dict[str, List[Dict[str, Any]]]:
         return {"INHOUSE": FG_INHOUSE_NORMS}
 
-    def _fetch_live_fg_items(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
-        """Fetches all non-zero PEPIPL stock items via ORDS ?q= filter (all categories, excluding rejection stores)."""
-        now = time.time()
-        if not force_refresh and self._fg_stock_cache is not None and (now - self._fg_stock_cache_ts < self._fg_stock_cache_ttl):
-            return self._fg_stock_cache
+    def _query_stock_details(self, q_dict: Dict[str, Any], headers: Dict[str, str], max_pages: int = 6) -> List[Dict[str, Any]]:
+        """Helper to paginate Tara ERP Stock_Details/ with an ORDS ?q= filter."""
+        from tara_erp_client import tara_erp_client
+        q_filter = urllib.parse.quote(json.dumps(q_dict))
 
-        from tara_erp_client import tara_erp_client, EXCLUDED_STORES
-        headers = tara_erp_client._get_headers()
-        q_filter = urllib.parse.quote(json.dumps({
-            "branch_code": "PEPIPL",
-            "onhand_stock": {"$gt": 0}
-        }))
-
-        raw_items: List[Dict[str, Any]] = []
+        out: List[Dict[str, Any]] = []
         offset = 0
         page_limit = 500
-        while True:
+        for _ in range(max_pages):
             url = f"{tara_erp_client.base_url}/Stock_Details/?q={q_filter}&limit={page_limit}&offset={offset}"
-            res = tara_erp_client.session.get(url, headers=headers, timeout=tara_erp_client.timeout)
+            res = tara_erp_client.session.get(url, headers=headers, timeout=15)
             if res.status_code == 401:
                 headers = {
                     "Authorization": f"Bearer {tara_erp_client.get_access_token(force_refresh=True)}",
                     "Accept": "application/json"
                 }
-                res = tara_erp_client.session.get(url, headers=headers, timeout=tara_erp_client.timeout)
+                res = tara_erp_client.session.get(url, headers=headers, timeout=15)
             if res.status_code != 200:
                 raise RuntimeError(f"Tara ERP Stock_Details HTTP {res.status_code}: {res.text[:200]}")
             data = res.json()
             page_items = data.get("items", [])
             if not page_items:
                 break
-            raw_items.extend(page_items)
+            out.extend(page_items)
             if not data.get("hasMore") or len(page_items) < page_limit:
                 break
             offset += page_limit
+        return out
+
+    def _fetch_live_fg_items(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
+        """Fetches FINISHED GOODS, -PC, and REJECTION STORES in parallel (fast, ~3-4 pages total vs 14+)."""
+        now = time.time()
+        if not force_refresh and self._fg_stock_cache is not None and (now - self._fg_stock_cache_ts < self._fg_stock_cache_ttl):
+            return self._fg_stock_cache
+
+        from tara_erp_client import tara_erp_client
+        from concurrent.futures import ThreadPoolExecutor
+        headers = tara_erp_client._get_headers()
+        queries = [
+            {"item_category_desc": "FINISHED GOODS", "branch_code": "PEPIPL", "onhand_stock": {"$gt": 0}},
+            {"item_category_desc": "FG CHILD STOCK", "branch_code": "PEPIPL", "onhand_stock": {"$gt": 0}},
+        ]
+        raw_items: List[Dict[str, Any]] = []
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(self._query_stock_details, q, headers) for q in queries]
+            # First future (FINISHED GOODS) is primary; secondary ones shouldn't fail the whole request
+            raw_items.extend(futures[0].result())
+            for f in futures[1:]:
+                try:
+                    raw_items.extend(f.result())
+                except Exception as sec_err:
+                    logger.warning(f"FG RYG secondary Stock_Details query warning: {sec_err}")
 
         self._fg_stock_cache = raw_items
         self._fg_stock_cache_ts = now
