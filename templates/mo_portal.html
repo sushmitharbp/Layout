@@ -1175,6 +1175,18 @@
                                 <small id="mrpBalanceSub" style="font-size: 0.68rem; color: #10b981;">Net Balance (Qty - Produced)</small>
                             </div>
                         </div>
+
+                        <!-- 4. WIP Stock (Fourth Card: Non-Finished-Goods Stock from Tara ERP Stock_Details API) -->
+                        <div class="mrp-kpi-card" style="flex: 1; background: #faf5ff; border: 1.5px solid #e9d5ff; border-radius: 8px; padding: 8px 12px; display: flex; align-items: center; gap: 10px;">
+                            <div style="width: 34px; height: 34px; border-radius: 6px; background: #f3e8ff; color: #7e22ce; display: flex; align-items: center; justify-content: center; font-size: 1rem;">
+                                <i class="fa-solid fa-boxes-stacked"></i>
+                            </div>
+                            <div style="flex: 1;">
+                                <span style="font-size: 0.7rem; font-weight: 700; color: #6b21a8; text-transform: uppercase; letter-spacing: 0.5px; display: block;">WIP Stock</span>
+                                <div id="mrpWipStockVal" style="font-size: 1.05rem; font-weight: 800; color: #581c87; line-height: 1.2;">- Nos</div>
+                                <small id="mrpWipStockSub" style="font-size: 0.68rem; color: #9333ea;">Non-FG Stock (Tara ERP)</small>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- 3. Add Parts to Cut on this Sheet Section (Combo / Multi-Part Layout) -->
@@ -2683,7 +2695,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
     <!-- Scripts -->
-    <script src="/static/mo_app.js?v=173"></script>
+    <script src="/static/mo_app.js?v=174"></script>
     <script src="/static/mo_chat_widget.js?v=3"></script>
 </body>
 

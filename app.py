@@ -640,6 +640,16 @@ def get_part_details(part_no):
                             "yield_pct": None
                         }
                     })
+            wip_stock_val = 0.0
+            wip_cats = []
+            try:
+                from tara_erp_client import tara_erp_client
+                wip_res = tara_erp_client.get_wip_stock_for_item(target_part_no, branch_code=branch)
+                wip_stock_val = wip_res.get("wip_stock", 0.0)
+                wip_cats = wip_res.get("categories", [])
+            except Exception:
+                pass
+
             return jsonify({
                 "base_part": clean_base,
                 "part_no": db_part.get("part_no"),
@@ -653,6 +663,8 @@ def get_part_details(part_no):
                 "offtake": db_part.get("offtake", 1),
                 "records": records,
                 "matching_rms": matching_rms,
+                "wip_stock": wip_stock_val,
+                "wip_categories": wip_cats,
                 "mrp": {
                     "monthly_schedule": mrp_rec.get("monthly_schedule", 0),
                     "initial_stock": mrp_rec.get("initial_stock", mrp_rec.get("current_stock", 0)),
@@ -662,7 +674,9 @@ def get_part_details(part_no):
                     "current_stock": mrp_rec.get("current_stock", 0),
                     "base_qty_to_produce": mrp_rec.get("base_qty_to_produce", mrp_rec.get("qty_to_produce", 0)),
                     "qty_to_produce": mrp_rec.get("qty_to_produce", 0),
-                    "balance_to_produce": mrp_rec.get("balance_to_produce", 0)
+                    "balance_to_produce": mrp_rec.get("balance_to_produce", 0),
+                    "wip_stock": wip_stock_val,
+                    "wip_categories": wip_cats
                 }
             })
     except Exception as e:
@@ -1343,6 +1357,16 @@ def get_part_intelligence(part_no):
                 p_size = (p_part.get("part_size") or p_part.get("cut_blank") or "") if p_part else ""
                 p_strip = p_part.get("strip_per_blank_qty") or p_part.get("strip_qty") or 1
 
+                p_wip_stock = 0.0
+                p_wip_cats = []
+                try:
+                    from tara_erp_client import tara_erp_client
+                    wip_res = tara_erp_client.get_wip_stock_for_item(p_name, branch_code=branch)
+                    p_wip_stock = wip_res.get("wip_stock", 0.0)
+                    p_wip_cats = wip_res.get("categories", [])
+                except Exception:
+                    pass
+
                 parts_planning_list.append({
                     "part_no": p_name,
                     "child_part_no": p_name,
@@ -1360,6 +1384,8 @@ def get_part_intelligence(part_no):
                     "parts_produced": p_produced,
                     "remaining_quantity": p_remaining,
                     "balance_to_produce": p_remaining,
+                    "wip_stock": p_wip_stock,
+                    "wip_categories": p_wip_cats,
                     "monthly_mo_records": p_mos,
                     "monthly_mo_count": len(p_mos),
                     "target_month": p_mrp.get("month_year", "2026-10")
@@ -1385,6 +1411,8 @@ def get_part_intelligence(part_no):
                     "parts_produced": primary_plan.get("parts_produced", 0),
                     "remaining_quantity": primary_plan.get("remaining_quantity", 0),
                     "balance_to_produce": primary_plan.get("balance_to_produce", primary_plan.get("remaining_quantity", 0)),
+                    "wip_stock": primary_plan.get("wip_stock", 0),
+                    "wip_categories": primary_plan.get("wip_categories", []),
                     "rm_sheets_on_hand": rm_sheets,
                     "rm_onhand_sheets": rm_sheets,
                     "target_month": mrp_rec.get("month_year", "2026-10"),

@@ -461,6 +461,57 @@ class TaraERPClient:
             "stores": stores
         }
 
+    def get_wip_stock_for_item(self, item_code: str, branch_code: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Fetches WIP stock for a part from Stock_Details/ API by summing onhand_stock across
+        all matching entries that are NOT under 'FINISHED GOODS'.
+        """
+        if not item_code:
+            return {"item_code": item_code or "", "wip_stock": 0.0, "categories": [], "stores": []}
+
+        def _norm_item_key(s: str) -> str:
+            up = str(s or "").upper().strip()
+            up = re.sub(r'[-_\s\.]+', '', up)
+            up = re.sub(r'(?:ITMNO|ITEMNO|ITEM)0*(\d+)', r'ITEM\1', up)
+            return re.sub(r'[^A-Z0-9]', '', up)
+
+        target_raw = str(item_code).strip().upper()
+        target_norm = _norm_item_key(item_code)
+        all_items = self.fetch_stock_details(branch_code=branch_code, include_zero_stock=True)
+
+        wip_total = 0.0
+        matched_cats = []
+        matched_stores = []
+
+        for it in all_items:
+            cat_desc = str(it.get("item_category_desc") or "").strip()
+            if "FINISHED GOOD" in cat_desc.upper():
+                continue
+            row_code = str(it.get("item_code") or "").strip()
+            row_desc = str(it.get("item_desc") or "").strip()
+            row_norm = _norm_item_key(row_code)
+            desc_norm = _norm_item_key(row_desc)
+            if (
+                row_code.upper() == target_raw
+                or (target_norm and (row_norm == target_norm or desc_norm == target_norm))
+            ):
+                qty = float(it.get("onhand_stock") or 0)
+                wip_total += qty
+                if cat_desc and cat_desc not in matched_cats:
+                    matched_cats.append(cat_desc)
+                matched_stores.append({
+                    "store_desc": it.get("store_desc"),
+                    "item_category_desc": cat_desc,
+                    "onhand_stock": qty
+                })
+
+        return {
+            "item_code": item_code,
+            "wip_stock": round(wip_total, 2),
+            "categories": matched_cats,
+            "stores": matched_stores
+        }
+
 
 # Singleton Instance
 tara_erp_client = TaraERPClient()

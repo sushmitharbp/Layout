@@ -1100,6 +1100,8 @@ function resetPartModalFields() {
     const moProducedSub = document.getElementById("mrpMoProducedSub");
     const balanceEl = document.getElementById("mrpBalanceVal");
     const balanceSub = document.getElementById("mrpBalanceSub");
+    const wipEl = document.getElementById("mrpWipStockVal");
+    const wipSub = document.getElementById("mrpWipStockSub");
     const hintBox = document.getElementById("mrpStockHintBox");
     const hintVal = document.getElementById("mrpStockHintVal");
 
@@ -1109,6 +1111,8 @@ function resetPartModalFields() {
     if (moProducedSub) moProducedSub.textContent = "Total MOs Produced (0 Nos)";
     if (balanceEl) balanceEl.textContent = "- Nos";
     if (balanceSub) balanceSub.textContent = "Net Balance (Qty - Produced)";
+    if (wipEl) wipEl.textContent = "- Nos";
+    if (wipSub) wipSub.textContent = "Non-FG Stock (Tara ERP)";
     if (hintBox) hintBox.style.display = "none";
     if (hintVal) hintVal.textContent = "0";
 
@@ -1426,6 +1430,8 @@ async function selectPartForModal(partNo) {
             const moProducedSub = document.getElementById("mrpMoProducedSub");
             const balanceEl = document.getElementById("mrpBalanceVal");
             const balanceSub = document.getElementById("mrpBalanceSub");
+            const wipEl = document.getElementById("mrpWipStockVal");
+            const wipSub = document.getElementById("mrpWipStockSub");
             const hintBox = document.getElementById("mrpStockHintBox");
             const hintVal = document.getElementById("mrpStockHintVal");
 
@@ -1466,6 +1472,18 @@ async function selectPartForModal(partNo) {
                 } else {
                     balanceSub.textContent = "Net Balance (Qty - Produced)";
                 }
+            }
+
+            // Card 4: WIP Stock (Non-Finished-Goods from Tara ERP Stock_Details API)
+            const wipStockQty = (mrp.wip_stock !== undefined && mrp.wip_stock !== null)
+                ? Number(mrp.wip_stock)
+                : ((selectedPartData.wip_stock !== undefined && selectedPartData.wip_stock !== null) ? Number(selectedPartData.wip_stock) : 0);
+            const wipCats = mrp.wip_categories || selectedPartData.wip_categories || [];
+            if (wipEl) {
+                wipEl.textContent = `${wipStockQty.toLocaleString()} Nos`;
+            }
+            if (wipSub) {
+                wipSub.textContent = wipCats.length > 0 ? wipCats.join(", ") : "Non-FG Stock (Tara ERP)";
             }
 
             if (hintBox) {
@@ -4654,6 +4672,15 @@ function renderDefaultSinglePartKpis(rmOnHand, rm, mrpTarget, mrp, partsProduced
                         <small class="mo-kpi-subtext" id="${isReview ? 'kpiReviewRemainingSubtext' : 'kpiRemainingSubtext'}" title="${escapeHtml(remSubStr)}">${escapeHtml(remSubStr)}</small>
                     </div>
                 </div>
+
+                <div class="mo-kpi-card" style="background: #faf5ff; border-color: #e9d5ff;">
+                    <div class="mo-kpi-icon" style="background: #f3e8ff; color: #7e22ce;"><i class="fa-solid fa-boxes-stacked"></i></div>
+                    <div class="mo-kpi-content">
+                        <span class="mo-kpi-label" style="color: #6b21a8;">WIP Stock</span>
+                        <div class="mo-kpi-value" style="color: #581c87;">${Number(plan?.wip_stock ?? selectedPartData?.wip_stock ?? 0).toLocaleString()} Nos</div>
+                        <small class="mo-kpi-subtext" style="color: #9333ea;" title="${escapeHtml((plan?.wip_categories || []).join(', ') || 'Non-FG Stock (Tara ERP)')}">${escapeHtml((plan?.wip_categories || []).join(', ') || 'Non-FG Stock (Tara ERP)')}</small>
+                    </div>
+                </div>
             </div>
         `;
     } else {
@@ -4746,7 +4773,7 @@ function renderDefaultSinglePartKpis(rmOnHand, rm, mrpTarget, mrp, partsProduced
                                 </span>` : ''}
                             </div>
 
-                            <div class="mo-kpi-row" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;">
+                            <div class="mo-kpi-row" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;">
                                 <div class="mo-kpi-card kpi-mrp-qty">
                                     <div class="mo-kpi-icon"><i class="fa-solid fa-industry"></i></div>
                                     <div class="mo-kpi-content">
@@ -4771,6 +4798,15 @@ function renderDefaultSinglePartKpis(rmOnHand, rm, mrpTarget, mrp, partsProduced
                                         <span class="mo-kpi-label">Balance to Produce</span>
                                         <div class="mo-kpi-value">${pRem}</div>
                                         <small class="mo-kpi-subtext" title="Target - MO Produced">Target - MO Produced</small>
+                                    </div>
+                                </div>
+
+                                <div class="mo-kpi-card" style="background: #faf5ff; border-color: #e9d5ff;">
+                                    <div class="mo-kpi-icon" style="background: #f3e8ff; color: #7e22ce;"><i class="fa-solid fa-boxes-stacked"></i></div>
+                                    <div class="mo-kpi-content">
+                                        <span class="mo-kpi-label" style="color: #6b21a8;">WIP Stock</span>
+                                        <div class="mo-kpi-value" style="color: #581c87;">${Number(p.wip_stock || 0).toLocaleString()} Nos</div>
+                                        <small class="mo-kpi-subtext" style="color: #9333ea;" title="${escapeHtml((p.wip_categories || []).join(', ') || 'Non-FG Stock (Tara ERP)')}">${escapeHtml((p.wip_categories || []).join(', ') || 'Non-FG Stock (Tara ERP)')}</small>
                                     </div>
                                 </div>
                             </div>
