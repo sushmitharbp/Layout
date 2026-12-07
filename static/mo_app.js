@@ -10626,6 +10626,14 @@ function renderOptSvgCutMap(data) {
     let remnantSvg = "";
     if (data.rem_x && data.rem_x > 0) {
         const rx = sLen - data.rem_x;
+        remnantSvg = `
+            <rect x="${rx}" y="0" width="${data.rem_x}" height="${sWid}" fill="#f8fafc" stroke="#94a3b8" stroke-dasharray="4 2" opacity="0.8" />
+        `;
+    }
+
+    const svgHeightView = (data.blocks && data.blocks.length > 1) ? (sWid + 35) : sWid;
+    const svgHtml = `
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${sLen} ${svgHeightView}" style="width: 100%; height: 100%; max-height: 380px; display: block;" preserveAspectRatio="xMidYMid meet">
             <!-- Sheet Boundary -->
             <rect x="0" y="0" width="${sLen}" height="${sWid}" fill="#f1f5f9" stroke="#64748b" stroke-width="${strokeWidth * 2}" rx="0" />
             
