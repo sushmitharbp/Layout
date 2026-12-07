@@ -231,9 +231,11 @@ class FgReorderService:
         queries = [
             {"item_category_desc": "FINISHED GOODS", "branch_code": "PEPIPL", "onhand_stock": {"$gt": 0}},
             {"item_category_desc": "FG CHILD STOCK", "branch_code": "PEPIPL", "onhand_stock": {"$gt": 0}},
+            {"item_category_desc": "POWDER COATING CHILD STOCK", "branch_code": "PEPIPL", "onhand_stock": {"$gt": 0}},
+            {"item_category_desc": "SHOT BLASTING CHILD STOCK", "branch_code": "PEPIPL", "onhand_stock": {"$gt": 0}},
         ]
         raw_items: List[Dict[str, Any]] = []
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=4) as pool:
             futures = [pool.submit(self._query_stock_details, q, headers) for q in queries]
             # First future (FINISHED GOODS) is primary; secondary ones shouldn't fail the whole request
             raw_items.extend(futures[0].result())
@@ -258,11 +260,16 @@ class FgReorderService:
         grp = "INHOUSE"
         selected_norms = norms["INHOUSE"]
 
-        # Fetch live FG & Godown stock (strictly FINISHED GOODS, no WIP!), plus PC (-PC) and Rejection (REJECTION STORES)
+        # Fetch live FG, Godown, Waiting for FG entry (FG CHILD STOCK), PC (POWDER COATING CHILD STOCK),
+        # Waiting for PC entry (SHOT BLASTING CHILD STOCK), Rework, and Rejection from Stock_Details/ API
         fg_only_map: Dict[str, float] = {}
         godown_map: Dict[str, float] = {}
+        waiting_fg_map: Dict[str, float] = {}
         pc_stock_map: Dict[str, float] = {}
+        waiting_pc_map: Dict[str, float] = {}
+        rework_map: Dict[str, float] = {}
         rejection_map: Dict[str, float] = {}
+        norm_keys = {_norm_part_code(n["part_no"]) for n in selected_norms}
         api_error = None
         try:
             from tara_erp_client import EXCLUDED_STORES
@@ -274,6 +281,17 @@ class FgReorderService:
                 code_up = code.upper()
                 if "ITEM" in code_up or "ITM" in code_up:
                     continue
+
+                nk = _norm_part_code(code)
+                if nk not in norm_keys and "-" in code:
+                    base_nk = _norm_part_code(code.split("-", 1)[0])
+                    if base_nk in norm_keys:
+                        nk = base_nk
+                    else:
+                        continue
+                elif nk not in norm_keys:
+                    continue
+
                 cat_desc = str(it.get("item_category_desc") or "").strip().upper()
                 store_desc = str(it.get("store_desc") or "").strip()
                 store_up = store_desc.upper()
@@ -282,25 +300,23 @@ class FgReorderService:
                     continue
 
                 if store_desc.lower() in EXCLUDED_STORES:
-                    if cat_desc == "FINISHED GOODS":
-                        nk = _norm_part_code(code)
-                        rejection_map[nk] = rejection_map.get(nk, 0.0) + qty
+                    rejection_map[nk] = rejection_map.get(nk, 0.0) + qty
+                    continue
+                if "REWORK" in store_up:
+                    rework_map[nk] = rework_map.get(nk, 0.0) + qty
                     continue
 
-                if code_up.endswith("-PC"):
-                    base_nk = _norm_part_code(code[:-3])
-                    pc_stock_map[base_nk] = pc_stock_map.get(base_nk, 0.0) + qty
-                    continue
-
-                # Strictly FINISHED GOODS only for FG & Godown (never include WIP / child stocks)
-                if cat_desc != "FINISHED GOODS":
-                    continue
-
-                nk = _norm_part_code(code)
-                if store_up == "GODOWN":
-                    godown_map[nk] = godown_map.get(nk, 0.0) + qty
-                else:
-                    fg_only_map[nk] = fg_only_map.get(nk, 0.0) + qty
+                if cat_desc == "FINISHED GOODS":
+                    if store_up == "GODOWN":
+                        godown_map[nk] = godown_map.get(nk, 0.0) + qty
+                    else:
+                        fg_only_map[nk] = fg_only_map.get(nk, 0.0) + qty
+                elif cat_desc == "FG CHILD STOCK":
+                    waiting_fg_map[nk] = waiting_fg_map.get(nk, 0.0) + qty
+                elif cat_desc == "POWDER COATING CHILD STOCK":
+                    pc_stock_map[nk] = pc_stock_map.get(nk, 0.0) + qty
+                elif cat_desc == "SHOT BLASTING CHILD STOCK":
+                    waiting_pc_map[nk] = waiting_pc_map.get(nk, 0.0) + qty
         except Exception as e:
             api_error = str(e)
             logger.error(f"FG RYG Stock_Details API error: {e}")
@@ -310,11 +326,17 @@ class FgReorderService:
 
         items: List[Dict[str, Any]] = []
         counts = {"BLACK": 0, "RED": 0, "YELLOW": 0, "GREEN": 0, "WHITE": 0}
+        after_counts = {"BLACK": 0, "RED": 0, "YELLOW": 0, "GREEN": 0, "WHITE": 0}
         total_fg_only = 0.0
         total_godown = 0.0
         total_fg_stock = 0.0
-        total_toc_qty = 0.0
+        total_waiting_fg = 0.0
+        total_under_qc = 0.0
         total_pc = 0.0
+        total_waiting_pc = 0.0
+        total_pipeline = 0.0
+        total_toc_qty = 0.0
+        total_rework = 0.0
         total_rejection = 0.0
 
         def _fmt_num(v: float):
@@ -326,17 +348,30 @@ class FgReorderService:
             fg_qty = round(fg_only_map.get(nk, 0.0), 2)
             godown_qty = round(godown_map.get(nk, 0.0), 2)
             fg_stock = round(fg_qty + godown_qty, 2)
+            waiting_fg_qty = round(waiting_fg_map.get(nk, 0.0), 2)
+            under_qc_qty = 0.0
             pc_qty = round(pc_stock_map.get(nk, 0.0), 2)
+            waiting_pc_qty = round(waiting_pc_map.get(nk, 0.0), 2)
+            pipeline_total = round(fg_qty + godown_qty + waiting_fg_qty + under_qc_qty + pc_qty + waiting_pc_qty, 2)
+            rework_qty = round(rework_map.get(nk, 0.0), 2)
             rejection_qty = round(rejection_map.get(nk, 0.0), 2)
             toc_qty = float(n.get("toc_qty") or 0.0)
+
             eval_res = calculate_fg_ryg_status(fg_stock, toc_qty)
+            after_eval = calculate_fg_ryg_status(pipeline_total, toc_qty)
 
             counts[eval_res["status"]] = counts.get(eval_res["status"], 0) + 1
+            after_counts[after_eval["status"]] = after_counts.get(after_eval["status"], 0) + 1
             total_fg_only += fg_qty
             total_godown += godown_qty
             total_fg_stock += fg_stock
-            total_toc_qty += toc_qty
+            total_waiting_fg += waiting_fg_qty
+            total_under_qc += under_qc_qty
             total_pc += pc_qty
+            total_waiting_pc += waiting_pc_qty
+            total_pipeline += pipeline_total
+            total_toc_qty += toc_qty
+            total_rework += rework_qty
             total_rejection += rejection_qty
 
             shortfall = round(max(0.0, toc_qty - fg_stock), 2)
@@ -358,7 +393,14 @@ class FgReorderService:
                 "fg_qty": _fmt_num(fg_qty),
                 "godown_qty": _fmt_num(godown_qty),
                 "fg_stock": _fmt_num(fg_stock),
+                "waiting_fg_qty": _fmt_num(waiting_fg_qty),
+                "under_qc_qty": _fmt_num(under_qc_qty),
                 "pc_qty": _fmt_num(pc_qty),
+                "waiting_pc_qty": _fmt_num(waiting_pc_qty),
+                "pipeline_total": _fmt_num(pipeline_total),
+                "after_status": after_eval["status"],
+                "after_ratio_pct": after_eval["ratio_pct"],
+                "rework_qty": _fmt_num(rework_qty),
                 "rejection_qty": _fmt_num(rejection_qty),
                 "shortfall_qty": _fmt_num(shortfall),
                 "status": eval_res["status"],
@@ -379,12 +421,18 @@ class FgReorderService:
             },
             "summary": {
                 **counts,
+                "after_counts": after_counts,
                 "grand_total": len(selected_norms),
                 "total_fg_only": round(total_fg_only, 2),
                 "total_godown": round(total_godown, 2),
                 "total_fg_stock": round(total_fg_stock, 2),
-                "total_toc_qty": round(total_toc_qty, 2),
+                "total_waiting_fg": round(total_waiting_fg, 2),
+                "total_under_qc": round(total_under_qc, 2),
                 "total_pc": round(total_pc, 2),
+                "total_waiting_pc": round(total_waiting_pc, 2),
+                "total_pipeline": round(total_pipeline, 2),
+                "total_toc_qty": round(total_toc_qty, 2),
+                "total_rework": round(total_rework, 2),
                 "total_rejection": round(total_rejection, 2),
                 "overall_capacity_pct": overall_pct
             },
