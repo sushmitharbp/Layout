@@ -1,7 +1,8 @@
 """
 SheetLayout AI — Finished Goods (FG) Reorder Level & Dynamic RYG Inventory Service
-Reads norms from 'FG RYG Norms.xlsx' (Inhouse: 89 parts, Outsource: 74 parts)
-and fetches live Finished Goods on-hand stock from Tara ERP PEPIPL_API/Stock_Details/ (API 3).
+Reads norms from 'FG RYG Norms.xlsx' (Inhouse: 89 parts)
+and fetches live parent-part on-hand stock from Tara ERP PEPIPL_API/Stock_Details/ (API 3),
+matching exact part numbers without subparts (excluding ITEM/ITM child items).
 
 RYG Classification Logic (from 'Norms' sheet):
 - BLACK  : Stock == 0 (0% of TOC Qty)
@@ -158,7 +159,7 @@ class FgReorderService:
         return norms
 
     def _fetch_live_fg_items(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
-        """Fetches all non-zero PEPIPL FINISHED GOODS items via ORDS ?q= filter (bypasses 25k un-filtered cap)."""
+        """Fetches all non-zero PEPIPL stock items via ORDS ?q= filter (all categories, excluding rejection stores)."""
         now = time.time()
         if not force_refresh and self._fg_stock_cache is not None and (now - self._fg_stock_cache_ts < self._fg_stock_cache_ttl):
             return self._fg_stock_cache
@@ -166,7 +167,6 @@ class FgReorderService:
         from tara_erp_client import tara_erp_client, EXCLUDED_STORES
         headers = tara_erp_client._get_headers()
         q_filter = urllib.parse.quote(json.dumps({
-            "item_category_desc": "FINISHED GOODS",
             "branch_code": "PEPIPL",
             "onhand_stock": {"$gt": 0}
         }))
@@ -210,16 +210,11 @@ class FgReorderService:
         force_refresh: bool = False
     ) -> Dict[str, Any]:
         norms = self._load_norms()
-        grp = (group or "INHOUSE").strip().upper()
-        if grp == "ALL":
-            selected_norms = norms["INHOUSE"] + norms["OUTSOURCE"]
-        elif grp == "OUTSOURCE":
-            selected_norms = norms["OUTSOURCE"]
-        else:
-            grp = "INHOUSE"
-            selected_norms = norms["INHOUSE"]
+        grp = "INHOUSE"
+        selected_norms = norms["INHOUSE"]
 
-        # Fetch live FG stock from Tara ERP PEPIPL_API/Stock_Details/ (API 3)
+        # Fetch live parent-part stock from Tara ERP PEPIPL_API/Stock_Details/ (API 3)
+        # Takes all part numbers without subparts (no ITEM / ITM_NO / ITM suffix), regardless of category
         fg_stock_map: Dict[str, float] = {}
         fg_store_map: Dict[str, str] = {}
         api_error = None
@@ -228,6 +223,9 @@ class FgReorderService:
             for it in stock_items:
                 code = str(it.get("item_code") or "").strip()
                 if not code:
+                    continue
+                code_up = code.upper()
+                if "ITEM" in code_up or "ITM" in code_up:
                     continue
                 nk = _norm_part_code(code)
                 qty = float(it.get("onhand_stock") or 0)
@@ -287,11 +285,9 @@ class FgReorderService:
         overall_pct = round((total_fg_stock / total_toc_qty) * 100.0, 1) if total_toc_qty > 0 else 0.0
         return {
             "success": True,
-            "group": grp,
+            "group": "INHOUSE",
             "group_counts": {
-                "INHOUSE": len(norms["INHOUSE"]),
-                "OUTSOURCE": len(norms["OUTSOURCE"]),
-                "ALL": len(norms["INHOUSE"]) + len(norms["OUTSOURCE"])
+                "INHOUSE": len(norms["INHOUSE"])
             },
             "summary": {
                 **counts,

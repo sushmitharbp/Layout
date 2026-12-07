@@ -13748,7 +13748,7 @@ let currentFgRygGroup = "INHOUSE";
 let currentFgRygFilter = "ALL";
 let currentFgRygSearch = "";
 let currentFgRygData = null;
-let fgRygDataCache = { INHOUSE: null, OUTSOURCE: null, ALL: null };
+let fgRygDataCache = { INHOUSE: null };
 
 function showFgReorderLevelView() {
     const activeUnit = (window.AUTH_BRANCH_CODE || window.AUTH_COMPANY_ID || "").toUpperCase();
@@ -13788,40 +13788,15 @@ function showFgReorderLevelView() {
 }
 
 function switchFgRygGroup(group) {
-    const grp = (group || "INHOUSE").toUpperCase();
-    if (grp !== "INHOUSE" && grp !== "OUTSOURCE" && grp !== "ALL") return;
-    currentFgRygGroup = grp;
-
-    ["INHOUSE", "OUTSOURCE", "ALL"].forEach(g => {
-        const btn = document.getElementById(`fgRygGroupBtn${g}`);
-        if (!btn) return;
-        if (g === grp) {
-            btn.style.background = "#0284c7";
-            btn.style.color = "#ffffff";
-            btn.style.fontWeight = "700";
-        } else {
-            btn.style.background = "transparent";
-            btn.style.color = "#475569";
-            btn.style.fontWeight = "600";
-        }
-    });
-
-    const badge = document.getElementById("fgRygCurrentGroupBadge");
-    if (badge) {
-        const counts = (fgRygDataCache[grp] && fgRygDataCache[grp].group_counts) || { INHOUSE: 89, OUTSOURCE: 74, ALL: 163 };
-        if (grp === "INHOUSE") badge.textContent = `Inhouse • ${counts.INHOUSE ?? 89} Parts`;
-        else if (grp === "OUTSOURCE") badge.textContent = `Outsource • ${counts.OUTSOURCE ?? 74} Parts`;
-        else badge.textContent = `All Parts • ${counts.ALL ?? 163} Parts`;
-    }
-
+    currentFgRygGroup = "INHOUSE";
     currentFgRygFilter = "ALL";
     currentFgRygSearch = "";
     const searchInput = document.getElementById("fgRygSearchInput");
     if (searchInput) searchInput.value = "";
     updateFgRygFilterPillsActiveUI("ALL");
 
-    if (fgRygDataCache[grp]) {
-        applyFgRygDataToUI(fgRygDataCache[grp]);
+    if (fgRygDataCache.INHOUSE) {
+        applyFgRygDataToUI(fgRygDataCache.INHOUSE);
         loadFgRygData(true);
     } else {
         loadFgRygData(false);
@@ -13876,19 +13851,9 @@ function applyFgRygDataToUI(data) {
     const sum = data.summary || {};
 
     const counts = data.group_counts || {};
-    const btnIn = document.getElementById("fgRygGroupBtnINHOUSE");
-    const btnOut = document.getElementById("fgRygGroupBtnOUTSOURCE");
-    const btnAll = document.getElementById("fgRygGroupBtnALL");
-    if (btnIn && counts.INHOUSE != null) btnIn.innerHTML = `<i class="fa-solid fa-gears"></i> Inhouse (${counts.INHOUSE})`;
-    if (btnOut && counts.OUTSOURCE != null) btnOut.innerHTML = `<i class="fa-solid fa-truck-field"></i> Outsource (${counts.OUTSOURCE})`;
-    if (btnAll && counts.ALL != null) btnAll.textContent = `All (${counts.ALL})`;
-
     const badge = document.getElementById("fgRygCurrentGroupBadge");
     if (badge) {
-        const grp = (data.group || currentFgRygGroup || "INHOUSE").toUpperCase();
-        if (grp === "INHOUSE") badge.textContent = `Inhouse • ${counts.INHOUSE ?? sum.grand_total ?? 0} Parts`;
-        else if (grp === "OUTSOURCE") badge.textContent = `Outsource • ${counts.OUTSOURCE ?? sum.grand_total ?? 0} Parts`;
-        else badge.textContent = `All Parts • ${counts.ALL ?? sum.grand_total ?? 0} Parts`;
+        badge.textContent = `Inhouse • ${counts.INHOUSE ?? sum.grand_total ?? 0} Parts`;
     }
 
     const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
