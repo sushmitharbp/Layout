@@ -2657,6 +2657,23 @@ def get_reorder_level_endpoint():
     return jsonify(data)
 
 
+@app.route("/api/fg-reorder-level", methods=["GET"])
+def get_fg_reorder_level_endpoint():
+    """Returns live FG RYG inventory table & summary metrics from FG RYG Norms.xlsx + Stock_Details/ API."""
+    from fg_reorder_service import fg_reorder_service
+    group = (request.args.get("group") or "INHOUSE").strip().upper()
+    q = request.args.get("q", "")
+    status_filter = request.args.get("status", "ALL")
+    refresh = str(request.args.get("refresh", "false")).lower() in ("true", "1", "yes")
+    data = fg_reorder_service.get_fg_ryg_data(
+        group=group,
+        search_query=q,
+        status_filter=status_filter,
+        force_refresh=refresh
+    )
+    return jsonify(data)
+
+
 @app.route("/api/reorder-level/update-stock", methods=["POST"])
 def update_reorder_level_stock_endpoint():
     """Allows updating physical sheet stock count for an RM code dynamically"""

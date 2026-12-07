@@ -5182,12 +5182,14 @@ function showMoWorkflowView() {
     const ebView = document.getElementById("endbitsStoreView");
     const createEbView = document.getElementById("createEndbitMoView");
     const rygView = document.getElementById("reorderLevelView");
+    const fgRygView = document.getElementById("fgReorderLevelView");
     const summaryView = document.getElementById("summaryView");
     if (workflowView) workflowView.style.display = "flex";
     if (explorerView) explorerView.style.display = "none";
     if (ebView) ebView.style.display = "none";
     if (createEbView) createEbView.style.display = "none";
     if (rygView) rygView.style.display = "none";
+    if (fgRygView) fgRygView.style.display = "none";
     if (summaryView) summaryView.style.display = "none";
 
     setActiveNavTab("navTabWorkflow");
@@ -5204,12 +5206,14 @@ async function showEndbitsStoreView() {
     const ebView = document.getElementById("endbitsStoreView");
     const createEbView = document.getElementById("createEndbitMoView");
     const rygView = document.getElementById("reorderLevelView");
+    const fgRygView = document.getElementById("fgReorderLevelView");
     const summaryView = document.getElementById("summaryView");
     if (workflowView) workflowView.style.display = "none";
     if (explorerView) explorerView.style.display = "none";
     if (ebView) ebView.style.display = "flex";
     if (createEbView) createEbView.style.display = "none";
     if (rygView) rygView.style.display = "none";
+    if (fgRygView) fgRygView.style.display = "none";
     if (summaryView) summaryView.style.display = "none";
 
     setActiveNavTab("navTabEndbits");
@@ -5234,12 +5238,14 @@ async function showCreateEndbitMoView(preselectedEndbitId = null) {
     const ebView = document.getElementById("endbitsStoreView");
     const createEbView = document.getElementById("createEndbitMoView");
     const rygView = document.getElementById("reorderLevelView");
+    const fgRygView = document.getElementById("fgReorderLevelView");
     const summaryView = document.getElementById("summaryView");
     if (workflowView) workflowView.style.display = "none";
     if (explorerView) explorerView.style.display = "none";
     if (ebView) ebView.style.display = "none";
     if (createEbView) createEbView.style.display = "flex";
     if (rygView) rygView.style.display = "none";
+    if (fgRygView) fgRygView.style.display = "none";
     if (summaryView) summaryView.style.display = "none";
 
     setActiveNavTab("navTabEndbits");
@@ -5282,12 +5288,14 @@ async function openDbTable(tableName) {
     const ebView = document.getElementById("endbitsStoreView");
     const createEbView = document.getElementById("createEndbitMoView");
     const rygView = document.getElementById("reorderLevelView");
+    const fgRygView = document.getElementById("fgReorderLevelView");
     const summaryView = document.getElementById("summaryView");
     if (workflowView) workflowView.style.display = "none";
     if (explorerView) explorerView.style.display = "flex";
     if (ebView) ebView.style.display = "none";
     if (createEbView) createEbView.style.display = "none";
     if (rygView) rygView.style.display = "none";
+    if (fgRygView) fgRygView.style.display = "none";
     if (summaryView) summaryView.style.display = "none";
 
     setActiveNavTab("navTabDbTables");
@@ -10618,14 +10626,6 @@ function renderOptSvgCutMap(data) {
     let remnantSvg = "";
     if (data.rem_x && data.rem_x > 0) {
         const rx = sLen - data.rem_x;
-        remnantSvg = `
-            <rect x="${rx}" y="0" width="${data.rem_x}" height="${sWid}" fill="#f8fafc" stroke="#94a3b8" stroke-dasharray="4 2" opacity="0.8" />
-        `;
-    }
-
-    const svgHeightView = (data.blocks && data.blocks.length > 1) ? (sWid + 35) : sWid;
-    const svgHtml = `
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${sLen} ${svgHeightView}" style="width: 100%; height: 100%; max-height: 380px; display: block;" preserveAspectRatio="xMidYMid meet">
             <!-- Sheet Boundary -->
             <rect x="0" y="0" width="${sLen}" height="${sWid}" fill="#f1f5f9" stroke="#64748b" stroke-width="${strokeWidth * 2}" rx="0" />
             
@@ -12452,6 +12452,7 @@ function showReorderLevelView() {
     const ebView = document.getElementById("endbitsStoreView");
     const createEbView = document.getElementById("createEndbitMoView");
     const rygView = document.getElementById("reorderLevelView");
+    const fgRygView = document.getElementById("fgReorderLevelView");
     const summaryView = document.getElementById("summaryView");
 
     if (workflowView) workflowView.style.display = "none";
@@ -12459,6 +12460,7 @@ function showReorderLevelView() {
     if (ebView) ebView.style.display = "none";
     if (createEbView) createEbView.style.display = "none";
     if (rygView) rygView.style.display = "flex";
+    if (fgRygView) fgRygView.style.display = "none";
     if (summaryView) summaryView.style.display = "none";
 
     setActiveNavTab("navTabReorderLevel");
@@ -13061,6 +13063,7 @@ function showSummaryView() {
     const ebView = document.getElementById("endbitsStoreView");
     const createEbView = document.getElementById("createEndbitMoView");
     const rygView = document.getElementById("reorderLevelView");
+    const fgRygView = document.getElementById("fgReorderLevelView");
     const summaryView = document.getElementById("summaryView");
 
     if (workflowView) workflowView.style.display = "none";
@@ -13068,6 +13071,7 @@ function showSummaryView() {
     if (ebView) ebView.style.display = "none";
     if (createEbView) createEbView.style.display = "none";
     if (rygView) rygView.style.display = "none";
+    if (fgRygView) fgRygView.style.display = "none";
     if (summaryView) summaryView.style.display = "flex";
 
     setActiveNavTab("navTabSummary");
@@ -13736,5 +13740,429 @@ window.printMoOrder = printMoOrder;
 window.printMoByNumber = printMoByNumber;
 window.handleRygDateChange = handleRygDateChange;
 window.clearRygDates = clearRygDates;
+
+// =========================================================================
+// FINISHED GOODS (FG) REORDER LEVEL & DYNAMIC RYG MONITOR
+// =========================================================================
+let currentFgRygGroup = "INHOUSE";
+let currentFgRygFilter = "ALL";
+let currentFgRygSearch = "";
+let currentFgRygData = null;
+let fgRygDataCache = { INHOUSE: null, OUTSOURCE: null, ALL: null };
+
+function showFgReorderLevelView() {
+    const activeUnit = (window.AUTH_BRANCH_CODE || window.AUTH_COMPANY_ID || "").toUpperCase();
+    if (activeUnit === "PEI2") {
+        alert("FG Reorder Level (RYG) is configured specifically for Unit 1 (PEPIPL).");
+        return;
+    }
+
+    currentDbTable = null;
+    const panel = document.getElementById("dbTablesPanel");
+    if (panel) panel.style.display = "none";
+
+    const workflowView = document.getElementById("moWorkflowView");
+    const explorerView = document.getElementById("dbExplorerView") || document.getElementById("dbTableView");
+    const ebView = document.getElementById("endbitsStoreView");
+    const createEbView = document.getElementById("createEndbitMoView");
+    const rygView = document.getElementById("reorderLevelView");
+    const fgRygView = document.getElementById("fgReorderLevelView");
+    const summaryView = document.getElementById("summaryView");
+
+    if (workflowView) workflowView.style.display = "none";
+    if (explorerView) explorerView.style.display = "none";
+    if (ebView) ebView.style.display = "none";
+    if (createEbView) createEbView.style.display = "none";
+    if (rygView) rygView.style.display = "none";
+    if (fgRygView) fgRygView.style.display = "flex";
+    if (summaryView) summaryView.style.display = "none";
+
+    setActiveNavTab("navTabFgReorderLevel");
+
+    if (fgRygDataCache[currentFgRygGroup]) {
+        applyFgRygDataToUI(fgRygDataCache[currentFgRygGroup]);
+        loadFgRygData(true);
+    } else {
+        loadFgRygData(false);
+    }
+}
+
+function switchFgRygGroup(group) {
+    const grp = (group || "INHOUSE").toUpperCase();
+    if (grp !== "INHOUSE" && grp !== "OUTSOURCE" && grp !== "ALL") return;
+    currentFgRygGroup = grp;
+
+    ["INHOUSE", "OUTSOURCE", "ALL"].forEach(g => {
+        const btn = document.getElementById(`fgRygGroupBtn${g}`);
+        if (!btn) return;
+        if (g === grp) {
+            btn.style.background = "#0284c7";
+            btn.style.color = "#ffffff";
+            btn.style.fontWeight = "700";
+        } else {
+            btn.style.background = "transparent";
+            btn.style.color = "#475569";
+            btn.style.fontWeight = "600";
+        }
+    });
+
+    const badge = document.getElementById("fgRygCurrentGroupBadge");
+    if (badge) {
+        const counts = (fgRygDataCache[grp] && fgRygDataCache[grp].group_counts) || { INHOUSE: 89, OUTSOURCE: 74, ALL: 163 };
+        if (grp === "INHOUSE") badge.textContent = `Inhouse • ${counts.INHOUSE ?? 89} Parts`;
+        else if (grp === "OUTSOURCE") badge.textContent = `Outsource • ${counts.OUTSOURCE ?? 74} Parts`;
+        else badge.textContent = `All Parts • ${counts.ALL ?? 163} Parts`;
+    }
+
+    currentFgRygFilter = "ALL";
+    currentFgRygSearch = "";
+    const searchInput = document.getElementById("fgRygSearchInput");
+    if (searchInput) searchInput.value = "";
+    updateFgRygFilterPillsActiveUI("ALL");
+
+    if (fgRygDataCache[grp]) {
+        applyFgRygDataToUI(fgRygDataCache[grp]);
+        loadFgRygData(true);
+    } else {
+        loadFgRygData(false);
+    }
+}
+
+async function loadFgRygData(silent = false, forceRefresh = false) {
+    const tbody = document.getElementById("fgRygTableBody");
+    const grp = currentFgRygGroup || "INHOUSE";
+    if (!silent && !fgRygDataCache[grp] && tbody) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="7" style="text-align: center; padding: 28px; color: #64748b;">
+                    <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 1.2rem; color: #0284c7;"></i>
+                    <div style="margin-top: 8px; font-weight: 600; font-size: 0.85rem;">Fetching live Finished Goods stock from Tara ERP (API 3)...</div>
+                </td>
+            </tr>
+        `;
+    }
+
+    try {
+        const url = `/api/fg-reorder-level?group=${encodeURIComponent(grp)}${forceRefresh ? "&refresh=true" : ""}`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || "Failed to load FG RYG data");
+
+        fgRygDataCache[grp] = data;
+        applyFgRygDataToUI(data);
+    } catch (err) {
+        console.error("Failed to load FG reorder level RYG data:", err);
+        if (tbody && !fgRygDataCache[grp]) {
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="7" style="text-align: center; padding: 24px; color: #ef4444;">
+                        <i class="fa-solid fa-triangle-exclamation"></i> Error loading FG RYG data: ${escapeHtml(err.message || "Server error")}
+                    </td>
+                </tr>
+            `;
+        }
+    }
+}
+
+function reloadFgRygData() {
+    delete fgRygDataCache[currentFgRygGroup];
+    loadFgRygData(false, true);
+}
+
+function applyFgRygDataToUI(data) {
+    if (!data) return;
+    currentFgRygData = data;
+    const sum = data.summary || {};
+
+    const counts = data.group_counts || {};
+    const btnIn = document.getElementById("fgRygGroupBtnINHOUSE");
+    const btnOut = document.getElementById("fgRygGroupBtnOUTSOURCE");
+    const btnAll = document.getElementById("fgRygGroupBtnALL");
+    if (btnIn && counts.INHOUSE != null) btnIn.innerHTML = `<i class="fa-solid fa-gears"></i> Inhouse (${counts.INHOUSE})`;
+    if (btnOut && counts.OUTSOURCE != null) btnOut.innerHTML = `<i class="fa-solid fa-truck-field"></i> Outsource (${counts.OUTSOURCE})`;
+    if (btnAll && counts.ALL != null) btnAll.textContent = `All (${counts.ALL})`;
+
+    const badge = document.getElementById("fgRygCurrentGroupBadge");
+    if (badge) {
+        const grp = (data.group || currentFgRygGroup || "INHOUSE").toUpperCase();
+        if (grp === "INHOUSE") badge.textContent = `Inhouse • ${counts.INHOUSE ?? sum.grand_total ?? 0} Parts`;
+        else if (grp === "OUTSOURCE") badge.textContent = `Outsource • ${counts.OUTSOURCE ?? sum.grand_total ?? 0} Parts`;
+        else badge.textContent = `All Parts • ${counts.ALL ?? sum.grand_total ?? 0} Parts`;
+    }
+
+    const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    setTxt("fgRygKpiBlack", sum.BLACK ?? 0);
+    setTxt("fgRygKpiRed", sum.RED ?? 0);
+    setTxt("fgRygKpiYellow", sum.YELLOW ?? 0);
+    setTxt("fgRygKpiGreen", sum.GREEN ?? 0);
+    setTxt("fgRygKpiWhite", sum.WHITE ?? 0);
+
+    setTxt("fgRygFilterCntAll", sum.grand_total ?? 0);
+    setTxt("fgRygFilterCntBlack", sum.BLACK ?? 0);
+    setTxt("fgRygFilterCntRed", sum.RED ?? 0);
+    setTxt("fgRygFilterCntYellow", sum.YELLOW ?? 0);
+    setTxt("fgRygFilterCntGreen", sum.GREEN ?? 0);
+    setTxt("fgRygFilterCntWhite", sum.WHITE ?? 0);
+
+    const apiNote = document.getElementById("fgRygApiStatusNote");
+    if (apiNote) {
+        if (data.api_error) {
+            apiNote.innerHTML = `<span style="color:#dc2626;font-weight:600;"><i class="fa-solid fa-triangle-exclamation"></i> ERP API Warning: ${escapeHtml(data.api_error)}</span>`;
+        } else {
+            apiNote.innerHTML = `<span style="color:#059669;font-weight:600;"><i class="fa-solid fa-circle-check"></i> Live ERP Connected (PEPIPL Finished Goods)</span>`;
+        }
+    }
+
+    applyFgRygFiltersAndRender();
+}
+
+function updateFgRygFilterPillsActiveUI(status) {
+    ["ALL", "BLACK", "RED", "YELLOW", "GREEN", "WHITE"].forEach(p => {
+        const btn = document.getElementById(`fgRygFilterPill${p}`);
+        if (!btn) return;
+        if (p === status) {
+            btn.style.boxShadow = "0 0 0 2px #0284c7";
+            btn.style.fontWeight = "700";
+        } else {
+            btn.style.boxShadow = "none";
+            btn.style.fontWeight = "600";
+        }
+    });
+}
+
+function filterFgRygByStatus(status) {
+    currentFgRygFilter = (status || "ALL").toUpperCase();
+    updateFgRygFilterPillsActiveUI(currentFgRygFilter);
+    applyFgRygFiltersAndRender();
+}
+
+function handleFgRygSearch(query) {
+    currentFgRygSearch = (query || "").trim();
+    applyFgRygFiltersAndRender();
+}
+
+function getFilteredFgRygItems() {
+    if (!currentFgRygData) return [];
+    const allItems = currentFgRygData.items || [];
+    const q = (currentFgRygSearch || "").trim().toLowerCase();
+    const status = (currentFgRygFilter || "ALL").toUpperCase();
+
+    return allItems.filter(item => {
+        if (status !== "ALL" && (item.status || "").toUpperCase() !== status) return false;
+        if (q) {
+            const pno = (item.part_no || "").toLowerCase();
+            const desc = (item.description || "").toLowerCase();
+            const grp = (item.group || "").toLowerCase();
+            if (!pno.includes(q) && !desc.includes(q) && !grp.includes(q)) return false;
+        }
+        return true;
+    });
+}
+
+function applyFgRygFiltersAndRender() {
+    if (!currentFgRygData) return;
+    const filtered = getFilteredFgRygItems();
+    const q = (currentFgRygSearch || "").trim();
+    const status = (currentFgRygFilter || "ALL").toUpperCase();
+
+    let totalToc = 0;
+    let totalStock = 0;
+    filtered.forEach(it => {
+        totalToc += parseFloat(it.toc_qty || 0);
+        totalStock += parseFloat(it.fg_stock || 0);
+    });
+    const avgRatio = totalToc > 0 ? ((totalStock / totalToc) * 100).toFixed(1) : "0.0";
+    const totalShortfall = Math.round(totalStock - totalToc);
+
+    const isFiltered = status !== "ALL" || Boolean(q);
+    const totalPill = document.getElementById("fgRygGrandTotalPill");
+    if (totalPill) {
+        if (!isFiltered) {
+            totalPill.textContent = `${filtered.length} Parts`;
+            totalPill.style.background = "#e2e8f0";
+            totalPill.style.color = "#1e293b";
+        } else {
+            totalPill.textContent = `${filtered.length} Parts (${status}${q ? ` • "${q}"` : ""})`;
+            totalPill.style.background = "#0284c7";
+            totalPill.style.color = "#ffffff";
+        }
+    }
+
+    const kpiStock = document.getElementById("fgRygKpiTotalStock");
+    const kpiToc = document.getElementById("fgRygKpiTotalToc");
+    const kpiPct = document.getElementById("fgRygCapacityPct");
+    const kpiBar = document.getElementById("fgRygCapacityBar");
+    if (kpiStock) kpiStock.textContent = `${Number(totalStock).toLocaleString("en-IN", { maximumFractionDigits: 1 })} Nos`;
+    if (kpiToc) kpiToc.textContent = Number(totalToc).toLocaleString("en-IN", { maximumFractionDigits: 1 });
+    if (kpiPct) kpiPct.textContent = `${avgRatio}%`;
+    if (kpiBar) kpiBar.style.width = `${Math.min(parseFloat(avgRatio) || 0, 100)}%`;
+
+    renderFgRygTable(filtered, { totalToc, totalStock, totalShortfall, avgRatio, isFiltered });
+}
+
+function renderFgRygTable(items, summary) {
+    const tbody = document.getElementById("fgRygTableBody");
+    if (!tbody) return;
+
+    if (!items || items.length === 0) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="7" style="text-align: center; padding: 32px; color: #94a3b8;">
+                    <i class="fa-solid fa-folder-open" style="font-size: 1.5rem; margin-bottom: 6px; display: block;"></i>
+                    No FG parts found matching "${escapeHtml(currentFgRygSearch || currentFgRygFilter)}".
+                </td>
+            </tr>
+        `;
+    } else {
+        let rowsHtml = "";
+        items.forEach((row, idx) => {
+            const st = (row.status || "BLACK").toUpperCase();
+            let badgeStyle = "";
+            switch (st) {
+                case "BLACK":
+                    badgeStyle = "background: #000000; color: #ffffff; border: 1px solid #111;";
+                    break;
+                case "RED":
+                    badgeStyle = "background: #ff0000; color: #ffffff; font-weight: 800;";
+                    break;
+                case "YELLOW":
+                    badgeStyle = "background: #ffff00; color: #000000; font-weight: 800;";
+                    break;
+                case "GREEN":
+                    badgeStyle = "background: #86efac; color: #065f46; font-weight: 800; border: 1px solid #4ade80;";
+                    break;
+                case "WHITE":
+                    badgeStyle = "background: #ffffff; color: #0f172a; border: 1.5px solid #cbd5e1; font-weight: 800;";
+                    break;
+                default:
+                    badgeStyle = "background: #e2e8f0; color: #334155;";
+            }
+
+            const toc = Number(row.toc_qty || 0);
+            const stock = Number(row.fg_stock || 0);
+            const diff = stock - toc;
+            const diffStr = diff > 0
+                ? `+${diff.toLocaleString("en-IN", { maximumFractionDigits: 1 })}`
+                : diff.toLocaleString("en-IN", { maximumFractionDigits: 1 });
+            const diffColor = diff >= 0 ? "#16a34a" : "#dc2626";
+            const ratioPct = Number(row.ratio_pct || 0);
+            const grpBadge = row.group === "OUTSOURCE"
+                ? `<span style="background:#fef3c7;color:#92400e;font-size:0.68rem;font-weight:700;padding:1px 6px;border-radius:4px;margin-left:6px;">OUTSOURCE</span>`
+                : `<span style="background:#e0f2fe;color:#0369a1;font-size:0.68rem;font-weight:700;padding:1px 6px;border-radius:4px;margin-left:6px;">INHOUSE</span>`;
+
+            rowsHtml += `
+                <tr style="border-bottom: 1px solid #f1f5f9;">
+                    <td style="padding: 10px 14px; text-align: center; color: #64748b; font-weight: 600;">${row.sl_no ?? (idx + 1)}</td>
+                    <td style="padding: 10px 14px;">
+                        <div style="font-weight: 700; color: #0f172a; font-family: ui-monospace, monospace; font-size: 0.88rem;">
+                            ${escapeHtml(row.part_no || "")}
+                            ${currentFgRygGroup === "ALL" ? grpBadge : ""}
+                        </div>
+                        <div style="font-size: 0.76rem; color: #64748b; margin-top: 2px;">${escapeHtml(row.description || "-")}</div>
+                    </td>
+                    <td style="padding: 10px 14px; text-align: right; font-weight: 700; color: #334155;">${toc.toLocaleString("en-IN", { maximumFractionDigits: 1 })}</td>
+                    <td style="padding: 10px 14px; text-align: right; font-weight: 800; color: #0284c7;">
+                        ${stock.toLocaleString("en-IN", { maximumFractionDigits: 1 })}
+                        ${row.store_desc ? `<div style="font-size:0.68rem;font-weight:500;color:#64748b;">${escapeHtml(row.store_desc)}</div>` : ""}
+                    </td>
+                    <td style="padding: 10px 14px; text-align: right; font-weight: 700; color: ${diffColor};">${diffStr}</td>
+                    <td style="padding: 10px 14px; text-align: center; font-weight: 700; color: #1e293b;">${ratioPct.toFixed(1)}%</td>
+                    <td style="padding: 10px 14px; text-align: center;">
+                        <span style="display: inline-block; min-width: 82px; padding: 4px 10px; border-radius: 6px; font-size: 0.75rem; font-weight: 700; ${badgeStyle}">
+                            ${escapeHtml(row.status_label || st)}
+                        </span>
+                    </td>
+                </tr>
+            `;
+        });
+        tbody.innerHTML = rowsHtml;
+    }
+
+    const setFoot = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+    setFoot("fgRygFooterTotalLabel", summary.isFiltered ? `Filtered Total (${items.length} Parts)` : `Total (${items.length} Parts)`);
+    setFoot("fgRygFooterTotalToc", Number(summary.totalToc || 0).toLocaleString("en-IN", { maximumFractionDigits: 1 }));
+    setFoot("fgRygFooterTotalStock", Number(summary.totalStock || 0).toLocaleString("en-IN", { maximumFractionDigits: 1 }));
+    const sf = summary.totalShortfall || 0;
+    setFoot("fgRygFooterTotalShortfall", (sf > 0 ? "+" : "") + Number(sf).toLocaleString("en-IN", { maximumFractionDigits: 1 }));
+    setFoot("fgRygFooterAvgRatio", `${summary.avgRatio || "0.0"}%`);
+}
+
+function exportFgRygCsv() {
+    const items = getFilteredFgRygItems();
+    if (!items.length) {
+        alert("No FG RYG rows to export.");
+        return;
+    }
+    const headers = ["Sl.No", "Group", "Part No", "Description", "TOC Qty", "Live FG Stock", "Shortfall/Excess", "Stock %", "RYG Status", "Store"];
+    const lines = [headers.join(",")];
+    items.forEach(r => {
+        const diff = Number(r.fg_stock || 0) - Number(r.toc_qty || 0);
+        const vals = [
+            r.sl_no ?? "",
+            r.group || "",
+            r.part_no || "",
+            r.description || "",
+            r.toc_qty ?? 0,
+            r.fg_stock ?? 0,
+            diff,
+            `${r.ratio_pct ?? 0}%`,
+            r.status_label || r.status || "",
+            r.store_desc || ""
+        ].map(v => `"${String(v).replace(/"/g, '""')}"`);
+        lines.push(vals.join(","));
+    });
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `FG_RYG_${currentFgRygGroup}_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+}
+
+function exportFgRygPdf() {
+    const items = getFilteredFgRygItems();
+    if (!items.length) {
+        alert("No FG RYG rows to export.");
+        return;
+    }
+    const w = window.open("", "_blank");
+    if (!w) return;
+    const rowsHtml = items.map(r => {
+        const diff = Number(r.fg_stock || 0) - Number(r.toc_qty || 0);
+        return `<tr>
+            <td style="text-align:center;">${r.sl_no ?? ""}</td>
+            <td>${escapeHtml(r.group || "")}</td>
+            <td style="font-weight:700;">${escapeHtml(r.part_no || "")}</td>
+            <td>${escapeHtml(r.description || "")}</td>
+            <td style="text-align:right;">${Number(r.toc_qty || 0).toLocaleString("en-IN")}</td>
+            <td style="text-align:right;font-weight:700;">${Number(r.fg_stock || 0).toLocaleString("en-IN")}</td>
+            <td style="text-align:right;">${diff > 0 ? "+" : ""}${diff.toLocaleString("en-IN")}</td>
+            <td style="text-align:center;">${Number(r.ratio_pct || 0).toFixed(1)}%</td>
+            <td style="text-align:center;font-weight:700;">${escapeHtml(r.status_label || r.status || "")}</td>
+        </tr>`;
+    }).join("");
+    w.document.write(`<!DOCTYPE html><html><head><title>FG RYG Report (${escapeHtml(currentFgRygGroup)})</title>
+        <style>body{font-family:Arial,sans-serif;padding:20px;color:#0f172a;}h2{margin:0 0 6px 0;}p{margin:0 0 14px 0;color:#475569;font-size:12px;}table{width:100%;border-collapse:collapse;font-size:11px;}th,td{border:1px solid #cbd5e1;padding:6px 8px;}th{background:#f1f5f9;}</style>
+        </head><body>
+        <h2>FG Reorder Level &amp; Dynamic RYG Report (${escapeHtml(currentFgRygGroup)})</h2>
+        <p>Generated on ${new Date().toLocaleString()} &bull; Filter: ${escapeHtml(currentFgRygFilter)} &bull; Parts: ${items.length}</p>
+        <table><thead><tr><th>#</th><th>Group</th><th>Part No</th><th>Description</th><th>TOC Qty</th><th>FG Stock</th><th>Diff</th><th>Stock %</th><th>Status</th></tr></thead>
+        <tbody>${rowsHtml}</tbody></table></body></html>`);
+    w.document.close();
+    setTimeout(() => { try { w.focus(); w.print(); } catch (_) {} }, 250);
+}
+
+window.showFgReorderLevelView = showFgReorderLevelView;
+window.switchFgRygGroup = switchFgRygGroup;
+window.loadFgRygData = loadFgRygData;
+window.reloadFgRygData = reloadFgRygData;
+window.filterFgRygByStatus = filterFgRygByStatus;
+window.handleFgRygSearch = handleFgRygSearch;
+window.exportFgRygCsv = exportFgRygCsv;
+window.exportFgRygPdf = exportFgRygPdf;
 
 
