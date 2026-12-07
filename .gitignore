@@ -16,6 +16,7 @@ ENV/
 
 # Large raw source files (data_store.json has all extracted data)
 *.xlsx
+!FG RYG Norms.xlsx
 *.csv
 
 # Temporary / testing
