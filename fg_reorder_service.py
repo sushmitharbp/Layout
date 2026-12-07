@@ -16,13 +16,104 @@ import os
 import re
 import json
 import time
-import zipfile
 import logging
 import urllib.parse
-import xml.etree.ElementTree as ET
 from typing import Dict, Any, List, Optional
 
 logger = logging.getLogger("FgReorderService")
+
+# Inhouse FG Master TOC Norms (89 parts — matching RM RYG architecture, zero runtime Excel dependency)
+FG_INHOUSE_NORMS: List[Dict[str, Any]] = [
+    {"sl_no": 1, "part_no": "269512VF0A", "description": "TAIL LAMP BKT", "toc_qty": 50.0, "group": "Inhouse"},
+    {"sl_no": 2, "part_no": "960152VE0B", "description": "FUPD BEAM", "toc_qty": 25.0, "group": "Inhouse"},
+    {"sl_no": 3, "part_no": "ACA11A00320", "description": "ACA11A00320-TAIL WHEEL ASSY-ADJUSTABLE", "toc_qty": 550.0, "group": "Inhouse"},
+    {"sl_no": 4, "part_no": "B0103401", "description": "STAY CAB RETAINING", "toc_qty": 500.0, "group": "Inhouse"},
+    {"sl_no": 5, "part_no": "B0Y67711", "description": "WHEEL ARCH STRUCTURE LH", "toc_qty": 144.0, "group": "Inhouse"},
+    {"sl_no": 6, "part_no": "B1016410", "description": "SA OF SECOND CROSS MEMBER", "toc_qty": 25.0, "group": "Inhouse"},
+    {"sl_no": 7, "part_no": "B1049415", "description": "SA OF REAR SPG FRT CROSS MEMB", "toc_qty": 200.0, "group": "Inhouse"},
+    {"sl_no": 8, "part_no": "B1V29502", "description": "BRKT RADIATOR SUPPLY TANK", "toc_qty": 500.0, "group": "Inhouse"},
+    {"sl_no": 9, "part_no": "B5010210", "description": "S/A F TANK MTG BRKT", "toc_qty": 300.0, "group": "Inhouse"},
+    {"sl_no": 10, "part_no": "B5095904", "description": "S/A F T MTG BRKT", "toc_qty": 600.0, "group": "Inhouse"},
+    {"sl_no": 11, "part_no": "B5220002", "description": "SA OF FRONT FOOT STEP", "toc_qty": 370.0, "group": "Inhouse"},
+    {"sl_no": 12, "part_no": "B5435404", "description": "SA BODY FRNT FNDR RH", "toc_qty": 660.0, "group": "Inhouse"},
+    {"sl_no": 13, "part_no": "B5435405", "description": "SA BODY FRONT FNDR LH", "toc_qty": 660.0, "group": "Inhouse"},
+    {"sl_no": 14, "part_no": "B5435431", "description": "CAB FRONT FENDER -RH", "toc_qty": 318.0, "group": "Inhouse"},
+    {"sl_no": 15, "part_no": "B5435432", "description": "CAB FRONT FENDER -LH", "toc_qty": 326.0, "group": "Inhouse"},
+    {"sl_no": 16, "part_no": "B5B23902", "description": "SA OF CENTER BEARING X MEMBER", "toc_qty": 220.0, "group": "Inhouse"},
+    {"sl_no": 17, "part_no": "B5B23903", "description": "GEAR BOX X MEMBER", "toc_qty": 120.0, "group": "Inhouse"},
+    {"sl_no": 18, "part_no": "B5B43301", "description": "SA FRONT CROSS MBR BOSS 11T 14T AC REG", "toc_qty": 130.0, "group": "Inhouse"},
+    {"sl_no": 19, "part_no": "B5B82701", "description": "ENGINE MTG X MEMBER", "toc_qty": 130.0, "group": "Inhouse"},
+    {"sl_no": 20, "part_no": "B6N18802", "description": "GUARD PROPELLER SHAFT", "toc_qty": 120.0, "group": "Inhouse"},
+    {"sl_no": 21, "part_no": "B7Z02004", "description": "PULL ROD ASSY. FRONT", "toc_qty": 280.0, "group": "Inhouse"},
+    {"sl_no": 22, "part_no": "F0491914", "description": "MTG BRKT TOP", "toc_qty": 130.0, "group": "Inhouse"},
+    {"sl_no": 23, "part_no": "F0N01114", "description": "CENTRE BEARING BRKT", "toc_qty": 60.0, "group": "Inhouse"},
+    {"sl_no": 24, "part_no": "F1136013", "description": "COVERING PLATE", "toc_qty": 500.0, "group": "Inhouse"},
+    {"sl_no": 25, "part_no": "F1E01210", "description": "AIR FILTER MOUNTING BRACKET", "toc_qty": 60.0, "group": "Inhouse"},
+    {"sl_no": 26, "part_no": "F2866013", "description": "END-GUSSET-INVERTED-HAT-LH", "toc_qty": 25.0, "group": "Inhouse"},
+    {"sl_no": 27, "part_no": "F2866113", "description": "END-GUSSET-INVERTED-HAT-RH", "toc_qty": 50.0, "group": "Inhouse"},
+    {"sl_no": 28, "part_no": "F2A05614", "description": "ENGINE MOUNTING BRACKET AT RE", "toc_qty": 90.0, "group": "Inhouse"},
+    {"sl_no": 29, "part_no": "F2J02714", "description": "FUEL TANK BOTTOM SUPP PLAT", "toc_qty": 25.0, "group": "Inhouse"},
+    {"sl_no": 30, "part_no": "F3B03814", "description": "SILENCER MTG", "toc_qty": 180.0, "group": "Inhouse"},
+    {"sl_no": 31, "part_no": "F3H08114", "description": "BUFFER MOUNTING BRACKET FRON", "toc_qty": 150.0, "group": "Inhouse"},
+    {"sl_no": 32, "part_no": "F3Y01014", "description": "BUMBER MTG BRKT LH", "toc_qty": 160.0, "group": "Inhouse"},
+    {"sl_no": 33, "part_no": "F3Y01114", "description": "BUMBER MTG BRKT", "toc_qty": 200.0, "group": "Inhouse"},
+    {"sl_no": 34, "part_no": "F4931410", "description": "Special Washer IN Plain 16.27mm ID X", "toc_qty": 4500.0, "group": "Inhouse"},
+    {"sl_no": 35, "part_no": "F4D00814", "description": "REAR TRANSVERSE MEMBER MULTIP", "toc_qty": 270.0, "group": "Inhouse"},
+    {"sl_no": 36, "part_no": "F4G05914", "description": "BRACKETAIR INTAKE .", "toc_qty": 120.0, "group": "Inhouse"},
+    {"sl_no": 37, "part_no": "F4K00613", "description": "BRACKET-AIR TREATMENT DEVICE QSPV MTG", "toc_qty": 25.0, "group": "Inhouse"},
+    {"sl_no": 38, "part_no": "F4M00514", "description": "BATTERY CARRIER SPACER", "toc_qty": 450.0, "group": "Inhouse"},
+    {"sl_no": 39, "part_no": "F4N19614", "description": "GUSET TOP CB CROSS MEMBER", "toc_qty": 37.0, "group": "Inhouse"},
+    {"sl_no": 40, "part_no": "F4N64213", "description": "REAR CLOSING X MEMBER", "toc_qty": 70.0, "group": "Inhouse"},
+    {"sl_no": 41, "part_no": "F4N69613", "description": "FINISHED GOODS", "toc_qty": 45.0, "group": "Inhouse"},
+    {"sl_no": 42, "part_no": "F4T00110", "description": "BRACKET BOOSTER", "toc_qty": 170.0, "group": "Inhouse"},
+    {"sl_no": 43, "part_no": "F4Z14114", "description": "FENDER BRKT", "toc_qty": 700.0, "group": "Inhouse"},
+    {"sl_no": 44, "part_no": "F4Z80913", "description": "FENDER BRKT RH", "toc_qty": 500.0, "group": "Inhouse"},
+    {"sl_no": 45, "part_no": "F5J01113", "description": "COVER PLATEFLYWHEEL HSG", "toc_qty": 250.0, "group": "Inhouse"},
+    {"sl_no": 46, "part_no": "F5N06914", "description": "BRACKET", "toc_qty": 200.0, "group": "Inhouse"},
+    {"sl_no": 47, "part_no": "F5N07014", "description": "BRACKET", "toc_qty": 200.0, "group": "Inhouse"},
+    {"sl_no": 48, "part_no": "F5P03014", "description": "BRKT ENGINT MTG REAR", "toc_qty": 300.0, "group": "Inhouse"},
+    {"sl_no": 49, "part_no": "F5S00913", "description": "BRACKET EXHAUST ELBOW", "toc_qty": 75.0, "group": "Inhouse"},
+    {"sl_no": 50, "part_no": "F6C01413", "description": "F6C01413", "toc_qty": 600.0, "group": "Inhouse"},
+    {"sl_no": 51, "part_no": "F6C03213", "description": "F6C03213_FUEL TANK BRKT", "toc_qty": 150.0, "group": "Inhouse"},
+    {"sl_no": 52, "part_no": "F6C04314", "description": "F6C04314_FUEL TANK BRKT", "toc_qty": 400.0, "group": "Inhouse"},
+    {"sl_no": 53, "part_no": "F7962014", "description": "BKT ASSY PEDAL SUPPO", "toc_qty": 800.0, "group": "Inhouse"},
+    {"sl_no": 54, "part_no": "F8930014", "description": "INTEGRAL L BRKT FOR RESERVOIR AND FUEL F", "toc_qty": 60.0, "group": "Inhouse"},
+    {"sl_no": 55, "part_no": "FCF11113", "description": "FCF11113-CROSS MEMBER", "toc_qty": 400.0, "group": "Inhouse"},
+    {"sl_no": 56, "part_no": "FJP33413", "description": "GUSSET RH SIDE BOTTOM GB CROSS MEMEBR F", "toc_qty": 20.0, "group": "Inhouse"},
+    {"sl_no": 57, "part_no": "FJP33513", "description": "GUSSET LH SIDE BOTTOM GB CROSS MEMEBR F", "toc_qty": 20.0, "group": "Inhouse"},
+    {"sl_no": 58, "part_no": "FM115214", "description": "BRACKET L TYPE FIRST EXHAUST", "toc_qty": 40.0, "group": "Inhouse"},
+    {"sl_no": 59, "part_no": "FM137214", "description": "BRACKET LTYPE FOR SHIFT CABLE", "toc_qty": 250.0, "group": "Inhouse"},
+    {"sl_no": 60, "part_no": "FR100113", "description": "BRACKET SUPPORT ALTERNATOR", "toc_qty": 200.0, "group": "Inhouse"},
+    {"sl_no": 61, "part_no": "FS462613", "description": "FS462613-BOGIC PLATE", "toc_qty": 500.0, "group": "Inhouse"},
+    {"sl_no": 62, "part_no": "MB121010", "description": "MB121010-TIPPER SPARE WHEEL CARRIER", "toc_qty": 240.0, "group": "Inhouse"},
+    {"sl_no": 63, "part_no": "MB121013", "description": "MB121013-SWC", "toc_qty": 40.0, "group": "Inhouse"},
+    {"sl_no": 64, "part_no": "MB121014", "description": "MB121014", "toc_qty": 12.0, "group": "Inhouse"},
+    {"sl_no": 65, "part_no": "MB121017", "description": "TIPPER SWC", "toc_qty": 45.0, "group": "Inhouse"},
+    {"sl_no": 66, "part_no": "MB121018", "description": "SWC", "toc_qty": 250.0, "group": "Inhouse"},
+    {"sl_no": 67, "part_no": "MB121021", "description": "SWC", "toc_qty": 200.0, "group": "Inhouse"},
+    {"sl_no": 68, "part_no": "MB411050", "description": "FUEL TANK MTG BRKT", "toc_qty": 500.0, "group": "Inhouse"},
+    {"sl_no": 69, "part_no": "MB411061", "description": "FULE TAK MTG BRACKET", "toc_qty": 75.0, "group": "Inhouse"},
+    {"sl_no": 70, "part_no": "MB411064", "description": "SA FUEL TANK MOUNTING BRAKET FOR BOSS", "toc_qty": 37.0, "group": "Inhouse"},
+    {"sl_no": 71, "part_no": "MB502078", "description": "BULL BAR", "toc_qty": 324.0, "group": "Inhouse"},
+    {"sl_no": 72, "part_no": "MBA01003", "description": "CROSS MBR CENTRE BRG NO FLITCH", "toc_qty": 339.0, "group": "Inhouse"},
+    {"sl_no": 73, "part_no": "MBA01004", "description": "CROSS MBR RSFBRSRB NO FLITCH", "toc_qty": 156.0, "group": "Inhouse"},
+    {"sl_no": 74, "part_no": "MBA01008", "description": "CROSS MBR RSFBRSRB FLITCH", "toc_qty": 285.0, "group": "Inhouse"},
+    {"sl_no": 75, "part_no": "MBA01010", "description": "X MEMBER", "toc_qty": 120.0, "group": "Inhouse"},
+    {"sl_no": 76, "part_no": "MBA01023", "description": "MBA01023X MEMBER", "toc_qty": 300.0, "group": "Inhouse"},
+    {"sl_no": 77, "part_no": "MBA01024", "description": "X MEMBER", "toc_qty": 35.0, "group": "Inhouse"},
+    {"sl_no": 78, "part_no": "MBA01089", "description": "MBA01089_CROSS MEMBER", "toc_qty": 50.0, "group": "Inhouse"},
+    {"sl_no": 79, "part_no": "MBA01104", "description": "MBA01104-CROSS MEMBER", "toc_qty": 150.0, "group": "Inhouse"},
+    {"sl_no": 80, "part_no": "MBA01133", "description": "MBA01133", "toc_qty": 35.0, "group": "Inhouse"},
+    {"sl_no": 81, "part_no": "MBA01134", "description": "MBA01134-CROSS MEMBER", "toc_qty": 150.0, "group": "Inhouse"},
+    {"sl_no": 82, "part_no": "MBA01216", "description": "SA CROSS MEMBER ENGINE MOUNTING FOR BOS", "toc_qty": 50.0, "group": "Inhouse"},
+    {"sl_no": 83, "part_no": "MBA01217", "description": "SA CROSS MEMBER GB For Boss 16T18T", "toc_qty": 65.0, "group": "Inhouse"},
+    {"sl_no": 84, "part_no": "MBA01221", "description": "FINISHED GOODS", "toc_qty": 120.0, "group": "Inhouse"},
+    {"sl_no": 85, "part_no": "X0426414", "description": "L BRKT SIL MTG(1613)", "toc_qty": 150.0, "group": "Inhouse"},
+    {"sl_no": 86, "part_no": "X4105060", "description": "FIRST AID BOX", "toc_qty": 50.0, "group": "Inhouse"},
+    {"sl_no": 87, "part_no": "X4601010", "description": "STRIP - MUD FLAP-STALL", "toc_qty": 220.0, "group": "Inhouse"},
+    {"sl_no": 88, "part_no": "X7126810", "description": "BRKT FIRST AID BOX", "toc_qty": 70.0, "group": "Inhouse"},
+    {"sl_no": 89, "part_no": "XFG07713", "description": "BRACKET FAN WAIRING HARNESS MOUNTING", "toc_qty": 300.0, "group": "Inhouse"},
+]
 
 
 def _norm_part_code(s: str) -> str:
@@ -97,66 +188,7 @@ class FgReorderService:
         self._fg_stock_cache_ttl: int = 60
 
     def _load_norms(self) -> Dict[str, List[Dict[str, Any]]]:
-        if self._norms_cache:
-            return self._norms_cache
-
-        norms = {"INHOUSE": [], "OUTSOURCE": []}
-        if not os.path.exists(self.excel_path):
-            logger.warning(f"FG RYG Norms file not found: {self.excel_path}")
-            return norms
-
-        try:
-            with zipfile.ZipFile(self.excel_path) as z:
-                ss = []
-                if "xl/sharedStrings.xml" in z.namelist():
-                    s_root = ET.fromstring(z.read("xl/sharedStrings.xml"))
-                    for si in s_root:
-                        ss.append("".join(t.text or "" for t in si.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t")))
-
-                ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-                wb = ET.fromstring(z.read("xl/workbook.xml"))
-                sheets = [(s.attrib.get("name") or "", idx + 1) for idx, s in enumerate(wb.findall(".//m:sheet", ns))]
-
-                for sname, sidx in sheets:
-                    grp_key = "INHOUSE" if "inhouse" in sname.lower() else ("OUTSOURCE" if "outsource" in sname.lower() else None)
-                    if not grp_key:
-                        continue
-                    sheet_xml = f"xl/worksheets/sheet{sidx}.xml"
-                    if sheet_xml not in z.namelist():
-                        continue
-                    rows = ET.fromstring(z.read(sheet_xml)).findall(".//m:row", ns)
-                    for r in rows[1:]:
-                        cols = {}
-                        for c in r.findall("m:c", ns):
-                            col_letter = "".join(ch for ch in (c.attrib.get("r") or "") if ch.isalpha())
-                            v = c.find("m:v", ns)
-                            val = v.text if v is not None else ""
-                            if c.attrib.get("t") == "s" and val != "":
-                                val = ss[int(val)]
-                            cols[col_letter] = str(val).strip()
-                        part_no = cols.get("B", "").strip()
-                        if not part_no:
-                            continue
-                        try:
-                            sl_no = int(float(cols.get("A") or (len(norms[grp_key]) + 1)))
-                        except (ValueError, TypeError):
-                            sl_no = len(norms[grp_key]) + 1
-                        try:
-                            toc_qty = float(cols.get("D") or 0)
-                        except (ValueError, TypeError):
-                            toc_qty = 0.0
-                        norms[grp_key].append({
-                            "sl_no": sl_no,
-                            "part_no": part_no,
-                            "description": cols.get("C", "").strip(),
-                            "toc_qty": toc_qty,
-                            "group": "Inhouse" if grp_key == "INHOUSE" else "Outsource"
-                        })
-        except Exception as e:
-            logger.error(f"Failed to load FG RYG Norms.xlsx: {e}")
-
-        self._norms_cache = norms
-        return norms
+        return {"INHOUSE": FG_INHOUSE_NORMS}
 
     def _fetch_live_fg_items(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
         """Fetches all non-zero PEPIPL stock items via ORDS ?q= filter (all categories, excluding rejection stores)."""
