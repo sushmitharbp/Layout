@@ -471,6 +471,8 @@ class TaraERPClient:
 
         def _norm_item_key(s: str) -> str:
             up = str(s or "").upper().strip()
+            # Strip common ERP process suffixes (-PS, -LC, -PB, -SB, -WD, -RM, -FG)
+            up = re.sub(r'[-_\s]+(?:PS|LC|PB|SB|WD|RM|FG)$', '', up)
             up = re.sub(r'[-_\s\.]+', '', up)
             up = re.sub(r'(?:ITMNO|ITEMNO|ITEM)0*(\d+)', r'ITEM\1', up)
             return re.sub(r'[^A-Z0-9]', '', up)
@@ -491,10 +493,12 @@ class TaraERPClient:
             row_desc = str(it.get("item_desc") or "").strip()
             row_norm = _norm_item_key(row_code)
             desc_norm = _norm_item_key(row_desc)
-            if (
+            is_match = (
                 row_code.upper() == target_raw
                 or (target_norm and (row_norm == target_norm or desc_norm == target_norm))
-            ):
+                or (target_norm and len(target_norm) >= 6 and row_norm.startswith(target_norm) and not row_norm[len(target_norm):len(target_norm)+1].isdigit())
+            )
+            if is_match:
                 qty = float(it.get("onhand_stock") or 0)
                 wip_total += qty
                 if cat_desc and cat_desc not in matched_cats:

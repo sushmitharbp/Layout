@@ -8851,6 +8851,16 @@ function addModalAdditionalPartRow() {
                     <div class="card-val" id="addPartBalance_${rowIdx}" style="color: #065f46;">- Nos</div>
                 </div>
             </div>
+
+            <div class="modal-add-part-mrp-card" style="background: #faf5ff; border: 1.5px solid #e9d5ff;">
+                <div style="width: 28px; height: 28px; border-radius: 5px; background: #f3e8ff; color: #7e22ce; display: flex; align-items: center; justify-content: center; font-size: 0.9rem; flex-shrink: 0;">
+                    <i class="fa-solid fa-boxes-stacked"></i>
+                </div>
+                <div class="card-info">
+                    <span class="card-title" style="color: #6b21a8;">WIP Stock</span>
+                    <div class="card-val" id="addPartWipStock_${rowIdx}" style="color: #581c87;">- Nos</div>
+                </div>
+            </div>
         </div>
     `;
 
@@ -9012,6 +9022,12 @@ async function selectAdditionalPartForModal(rowIdx, partNo) {
         }
         if (mrpQEl) mrpQEl.textContent = mrp.monthly_schedule !== undefined ? `${sched.toLocaleString()} Nos` : "- Nos";
         if (curSEl) curSEl.textContent = mrp.current_stock !== undefined ? `${curStock.toLocaleString()} Nos` : "- Nos";
+
+        const wipEl = document.getElementById(`addPartWipStock_${rowIdx}`);
+        if (wipEl) {
+            const wipQty = Number(mrp.wip_stock ?? data.wip_stock ?? 0);
+            wipEl.textContent = `${wipQty.toLocaleString()} Nos`;
+        }
 
         onAddPartQtyChanged();
     } catch (e) {
@@ -9210,6 +9226,16 @@ function renderStandardLayoutCompanionParts(record) {
                         <div class="card-val" id="addPartBalance_${rowIdx}" style="color: #065f46;"><i class="fa-solid fa-spinner fa-spin" style="font-size:0.8rem;"></i> Loading...</div>
                     </div>
                 </div>
+
+                <div class="modal-add-part-mrp-card" style="background: #faf5ff; border: 1.5px solid #e9d5ff;">
+                    <div style="width: 28px; height: 28px; border-radius: 5px; background: #f3e8ff; color: #7e22ce; display: flex; align-items: center; justify-content: center; font-size: 0.9rem; flex-shrink: 0;">
+                        <i class="fa-solid fa-boxes-stacked"></i>
+                    </div>
+                    <div class="card-info">
+                        <span class="card-title" style="color: #6b21a8;">WIP Stock</span>
+                        <div class="card-val" id="addPartWipStock_${rowIdx}" style="color: #581c87;"><i class="fa-solid fa-spinner fa-spin" style="font-size:0.8rem;"></i> Loading...</div>
+                    </div>
+                </div>
             </div>
         `;
 
@@ -9283,6 +9309,12 @@ async function fetchChildPartMrpStats(partNo, companyId, rowIdx) {
 
         if (mrpQEl) mrpQEl.textContent = sched !== null ? `${sched.toLocaleString()} Nos` : "- Nos";
         if (curSEl) curSEl.textContent = curStock !== null ? `${curStock.toLocaleString()} Nos` : "- Nos";
+
+        const wipEl = document.getElementById(`addPartWipStock_${rowIdx}`);
+        if (wipEl) {
+            const wipQty = Number(mrp.wip_stock ?? data.wip_stock ?? 0);
+            wipEl.textContent = `${wipQty.toLocaleString()} Nos`;
+        }
     } catch (e) {
         console.error("fetchChildPartMrpStats error:", e);
     }

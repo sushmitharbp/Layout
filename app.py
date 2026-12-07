@@ -728,6 +728,15 @@ def get_part_details(part_no):
                     target_part_data["mrp"] = {"monthly_schedule": 0, "current_stock": 0, "qty_to_produce": 0}
             except Exception:
                 target_part_data["mrp"] = {"monthly_schedule": 0, "current_stock": 0, "qty_to_produce": 0}
+        try:
+            from tara_erp_client import tara_erp_client
+            wip_res = tara_erp_client.get_wip_stock_for_item(part_clean, branch_code=branch)
+            target_part_data["wip_stock"] = wip_res.get("wip_stock", 0.0)
+            target_part_data["wip_categories"] = wip_res.get("categories", [])
+            target_part_data["mrp"]["wip_stock"] = wip_res.get("wip_stock", 0.0)
+            target_part_data["mrp"]["wip_categories"] = wip_res.get("categories", [])
+        except Exception:
+            pass
         return jsonify(target_part_data)
         
     return jsonify({"error": "Part not found"}), 404
