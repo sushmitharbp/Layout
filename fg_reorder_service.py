@@ -221,11 +221,7 @@ class FgReorderService:
             page_items = data.get("items", [])
             if not page_items:
                 break
-            for it in page_items:
-                store_desc = str(it.get("store_desc") or "").strip()
-                if store_desc.lower() in EXCLUDED_STORES:
-                    continue
-                raw_items.append(it)
+            raw_items.extend(page_items)
             if not data.get("hasMore") or len(page_items) < page_limit:
                 break
             offset += page_limit
@@ -245,12 +241,14 @@ class FgReorderService:
         grp = "INHOUSE"
         selected_norms = norms["INHOUSE"]
 
-        # Fetch live parent-part stock from Tara ERP PEPIPL_API/Stock_Details/ (API 3)
-        # Takes all part numbers without subparts (no ITEM / ITM_NO / ITM suffix), regardless of category
-        fg_stock_map: Dict[str, float] = {}
-        fg_store_map: Dict[str, str] = {}
+        # Fetch live FG & Godown stock (strictly FINISHED GOODS, no WIP!), plus PC (-PC) and Rejection (REJECTION STORES)
+        fg_only_map: Dict[str, float] = {}
+        godown_map: Dict[str, float] = {}
+        pc_stock_map: Dict[str, float] = {}
+        rejection_map: Dict[str, float] = {}
         api_error = None
         try:
+            from tara_erp_client import EXCLUDED_STORES
             stock_items = self._fetch_live_fg_items(force_refresh=force_refresh)
             for it in stock_items:
                 code = str(it.get("item_code") or "").strip()
@@ -259,11 +257,33 @@ class FgReorderService:
                 code_up = code.upper()
                 if "ITEM" in code_up or "ITM" in code_up:
                     continue
-                nk = _norm_part_code(code)
+                cat_desc = str(it.get("item_category_desc") or "").strip().upper()
+                store_desc = str(it.get("store_desc") or "").strip()
+                store_up = store_desc.upper()
                 qty = float(it.get("onhand_stock") or 0)
-                fg_stock_map[nk] = fg_stock_map.get(nk, 0.0) + qty
-                if it.get("store_desc"):
-                    fg_store_map[nk] = str(it.get("store_desc")).strip()
+                if qty <= 0:
+                    continue
+
+                if store_desc.lower() in EXCLUDED_STORES:
+                    if cat_desc == "FINISHED GOODS":
+                        nk = _norm_part_code(code)
+                        rejection_map[nk] = rejection_map.get(nk, 0.0) + qty
+                    continue
+
+                if code_up.endswith("-PC"):
+                    base_nk = _norm_part_code(code[:-3])
+                    pc_stock_map[base_nk] = pc_stock_map.get(base_nk, 0.0) + qty
+                    continue
+
+                # Strictly FINISHED GOODS only for FG & Godown (never include WIP / child stocks)
+                if cat_desc != "FINISHED GOODS":
+                    continue
+
+                nk = _norm_part_code(code)
+                if store_up == "GODOWN":
+                    godown_map[nk] = godown_map.get(nk, 0.0) + qty
+                else:
+                    fg_only_map[nk] = fg_only_map.get(nk, 0.0) + qty
         except Exception as e:
             api_error = str(e)
             logger.error(f"FG RYG Stock_Details API error: {e}")
@@ -273,19 +293,34 @@ class FgReorderService:
 
         items: List[Dict[str, Any]] = []
         counts = {"BLACK": 0, "RED": 0, "YELLOW": 0, "GREEN": 0, "WHITE": 0}
+        total_fg_only = 0.0
+        total_godown = 0.0
         total_fg_stock = 0.0
         total_toc_qty = 0.0
+        total_pc = 0.0
+        total_rejection = 0.0
+
+        def _fmt_num(v: float):
+            return int(v) if v == int(v) else v
 
         for idx, n in enumerate(selected_norms, 1):
             p_no = n["part_no"]
             nk = _norm_part_code(p_no)
-            fg_stock = round(fg_stock_map.get(nk, 0.0), 2)
+            fg_qty = round(fg_only_map.get(nk, 0.0), 2)
+            godown_qty = round(godown_map.get(nk, 0.0), 2)
+            fg_stock = round(fg_qty + godown_qty, 2)
+            pc_qty = round(pc_stock_map.get(nk, 0.0), 2)
+            rejection_qty = round(rejection_map.get(nk, 0.0), 2)
             toc_qty = float(n.get("toc_qty") or 0.0)
             eval_res = calculate_fg_ryg_status(fg_stock, toc_qty)
 
             counts[eval_res["status"]] = counts.get(eval_res["status"], 0) + 1
+            total_fg_only += fg_qty
+            total_godown += godown_qty
             total_fg_stock += fg_stock
             total_toc_qty += toc_qty
+            total_pc += pc_qty
+            total_rejection += rejection_qty
 
             shortfall = round(max(0.0, toc_qty - fg_stock), 2)
 
@@ -297,14 +332,18 @@ class FgReorderService:
                     continue
 
             items.append({
-                "sl_no": idx if grp == "ALL" else n["sl_no"],
+                "sl_no": n["sl_no"],
                 "part_no": p_no,
                 "description": n.get("description", ""),
                 "group": n.get("group", "Inhouse"),
-                "toc_qty": int(toc_qty) if toc_qty == int(toc_qty) else toc_qty,
-                "fg_stock": int(fg_stock) if fg_stock == int(fg_stock) else fg_stock,
-                "shortfall_qty": int(shortfall) if shortfall == int(shortfall) else shortfall,
-                "store_desc": fg_store_map.get(nk, "MAIN STORES"),
+                "source_of_supply": "Inhouse",
+                "toc_qty": _fmt_num(toc_qty),
+                "fg_qty": _fmt_num(fg_qty),
+                "godown_qty": _fmt_num(godown_qty),
+                "fg_stock": _fmt_num(fg_stock),
+                "pc_qty": _fmt_num(pc_qty),
+                "rejection_qty": _fmt_num(rejection_qty),
+                "shortfall_qty": _fmt_num(shortfall),
                 "status": eval_res["status"],
                 "status_label": eval_res["label"],
                 "ratio_pct": eval_res["ratio_pct"],
@@ -324,8 +363,12 @@ class FgReorderService:
             "summary": {
                 **counts,
                 "grand_total": len(selected_norms),
+                "total_fg_only": round(total_fg_only, 2),
+                "total_godown": round(total_godown, 2),
                 "total_fg_stock": round(total_fg_stock, 2),
                 "total_toc_qty": round(total_toc_qty, 2),
+                "total_pc": round(total_pc, 2),
+                "total_rejection": round(total_rejection, 2),
                 "overall_capacity_pct": overall_pct
             },
             "items": items,

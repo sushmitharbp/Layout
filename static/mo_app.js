@@ -13940,13 +13940,20 @@ function applyFgRygFiltersAndRender() {
     const status = (currentFgRygFilter || "ALL").toUpperCase();
 
     let totalToc = 0;
+    let totalFg = 0;
+    let totalGodown = 0;
     let totalStock = 0;
+    let totalPc = 0;
+    let totalRejection = 0;
     filtered.forEach(it => {
         totalToc += parseFloat(it.toc_qty || 0);
+        totalFg += parseFloat(it.fg_qty || 0);
+        totalGodown += parseFloat(it.godown_qty || 0);
         totalStock += parseFloat(it.fg_stock || 0);
+        totalPc += parseFloat(it.pc_qty || 0);
+        totalRejection += parseFloat(it.rejection_qty || 0);
     });
     const avgRatio = totalToc > 0 ? ((totalStock / totalToc) * 100).toFixed(1) : "0.0";
-    const totalShortfall = Math.round(totalStock - totalToc);
 
     const isFiltered = status !== "ALL" || Boolean(q);
     const totalPill = document.getElementById("fgRygGrandTotalPill");
@@ -13971,7 +13978,35 @@ function applyFgRygFiltersAndRender() {
     if (kpiPct) kpiPct.textContent = `${avgRatio}%`;
     if (kpiBar) kpiBar.style.width = `${Math.min(parseFloat(avgRatio) || 0, 100)}%`;
 
-    renderFgRygTable(filtered, { totalToc, totalStock, totalShortfall, avgRatio, isFiltered });
+    renderFgRygTable(filtered, { totalToc, totalFg, totalGodown, totalStock, totalPc, totalRejection, avgRatio, isFiltered });
+    renderFgRygSummaryTable(currentFgRygData.summary || {});
+}
+
+function renderFgRygSummaryTable(sum) {
+    const tbody = document.getElementById("fgRygSummaryTableBody");
+    if (!tbody) return;
+    const grand = Number(sum.grand_total || 0);
+    const rows = [
+        { label: "BLACK", cnt: sum.BLACK ?? 0, bg: "#000000", fg: "#ffffff" },
+        { label: "RED", cnt: sum.RED ?? 0, bg: "#ff0000", fg: "#ffffff" },
+        { label: "YELLOW", cnt: sum.YELLOW ?? 0, bg: "#ffff00", fg: "#000000" },
+        { label: "GREEN", cnt: sum.GREEN ?? 0, bg: "#86efac", fg: "#065f46" },
+        { label: "WHITE", cnt: sum.WHITE ?? 0, bg: "#ffffff", fg: "#0f172a" },
+    ];
+    let html = rows.map(r => {
+        const pct = grand > 0 ? ((r.cnt / grand) * 100).toFixed(1) : "0.0";
+        return `<tr style="border-bottom: 1px solid #e2e8f0; cursor: pointer;" onclick="filterFgRygByStatus('${r.label}')">
+            <td style="padding: 6px 12px; font-weight: 800; background: ${r.bg}; color: ${r.fg}; border-right: 1px solid #e2e8f0;">${r.label}</td>
+            <td style="padding: 6px 12px; text-align: center; font-weight: 700; color: #0f172a;">${r.cnt}</td>
+            <td style="padding: 6px 12px; text-align: center; color: #64748b;">${pct}%</td>
+        </tr>`;
+    }).join("");
+    html += `<tr style="background: #f1f5f9; font-weight: 800;">
+        <td style="padding: 7px 12px; color: #0f172a;">Grand Total</td>
+        <td style="padding: 7px 12px; text-align: center; color: #0f172a;">${grand}</td>
+        <td style="padding: 7px 12px; text-align: center; color: #0f172a;">100%</td>
+    </tr>`;
+    tbody.innerHTML = html;
 }
 
 function renderFgRygTable(items, summary) {
@@ -13981,7 +14016,7 @@ function renderFgRygTable(items, summary) {
     if (!items || items.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="7" style="text-align: center; padding: 32px; color: #94a3b8;">
+                <td colspan="11" style="text-align: center; padding: 32px; color: #94a3b8;">
                     <i class="fa-solid fa-folder-open" style="font-size: 1.5rem; margin-bottom: 6px; display: block;"></i>
                     No FG parts found matching "${escapeHtml(currentFgRygSearch || currentFgRygFilter)}".
                 </td>
@@ -14013,39 +14048,29 @@ function renderFgRygTable(items, summary) {
             }
 
             const toc = Number(row.toc_qty || 0);
-            const stock = Number(row.fg_stock || 0);
-            const diff = stock - toc;
-            const diffStr = diff > 0
-                ? `+${diff.toLocaleString("en-IN", { maximumFractionDigits: 1 })}`
-                : diff.toLocaleString("en-IN", { maximumFractionDigits: 1 });
-            const diffColor = diff >= 0 ? "#16a34a" : "#dc2626";
-            const ratioPct = Number(row.ratio_pct || 0);
-            const grpBadge = row.group === "OUTSOURCE"
-                ? `<span style="background:#fef3c7;color:#92400e;font-size:0.68rem;font-weight:700;padding:1px 6px;border-radius:4px;margin-left:6px;">OUTSOURCE</span>`
-                : `<span style="background:#e0f2fe;color:#0369a1;font-size:0.68rem;font-weight:700;padding:1px 6px;border-radius:4px;margin-left:6px;">INHOUSE</span>`;
+            const fgQty = Number(row.fg_qty || 0);
+            const godownQty = Number(row.godown_qty || 0);
+            const totalFg = Number(row.fg_stock || 0);
+            const pcQty = Number(row.pc_qty || 0);
+            const rejQty = Number(row.rejection_qty || 0);
 
             rowsHtml += `
                 <tr style="border-bottom: 1px solid #f1f5f9;">
-                    <td style="padding: 10px 14px; text-align: center; color: #64748b; font-weight: 600;">${row.sl_no ?? (idx + 1)}</td>
-                    <td style="padding: 10px 14px;">
-                        <div style="font-weight: 700; color: #0f172a; font-family: ui-monospace, monospace; font-size: 0.88rem;">
-                            ${escapeHtml(row.part_no || "")}
-                            ${currentFgRygGroup === "ALL" ? grpBadge : ""}
-                        </div>
-                        <div style="font-size: 0.76rem; color: #64748b; margin-top: 2px;">${escapeHtml(row.description || "-")}</div>
-                    </td>
-                    <td style="padding: 10px 14px; text-align: right; font-weight: 700; color: #334155;">${toc.toLocaleString("en-IN", { maximumFractionDigits: 1 })}</td>
-                    <td style="padding: 10px 14px; text-align: right; font-weight: 800; color: #0284c7;">
-                        ${stock.toLocaleString("en-IN", { maximumFractionDigits: 1 })}
-                        ${row.store_desc ? `<div style="font-size:0.68rem;font-weight:500;color:#64748b;">${escapeHtml(row.store_desc)}</div>` : ""}
-                    </td>
-                    <td style="padding: 10px 14px; text-align: right; font-weight: 700; color: ${diffColor};">${diffStr}</td>
-                    <td style="padding: 10px 14px; text-align: center; font-weight: 700; color: #1e293b;">${ratioPct.toFixed(1)}%</td>
-                    <td style="padding: 10px 14px; text-align: center;">
-                        <span style="display: inline-block; min-width: 82px; padding: 4px 10px; border-radius: 6px; font-size: 0.75rem; font-weight: 700; ${badgeStyle}">
-                            ${escapeHtml(row.status_label || st)}
+                    <td style="padding: 8px 10px; text-align: center; color: #64748b; font-weight: 600;">${row.sl_no ?? (idx + 1)}</td>
+                    <td style="padding: 8px 12px; font-weight: 700; color: #0f172a; font-family: ui-monospace, monospace;">${escapeHtml(row.part_no || "")}</td>
+                    <td style="padding: 8px 12px; color: #334155; font-size: 0.8rem;">${escapeHtml(row.description || "-")}</td>
+                    <td style="padding: 8px 10px; text-align: right; font-weight: 700; color: #334155;">${toc.toLocaleString("en-IN", { maximumFractionDigits: 1 })}</td>
+                    <td style="padding: 8px 10px; text-align: right; font-weight: 700; color: #0284c7;">${fgQty.toLocaleString("en-IN", { maximumFractionDigits: 1 })}</td>
+                    <td style="padding: 8px 10px; text-align: right; font-weight: 700; color: #0369a1;">${godownQty.toLocaleString("en-IN", { maximumFractionDigits: 1 })}</td>
+                    <td style="padding: 8px 10px; text-align: right; font-weight: 800; color: #0f172a;">${totalFg.toLocaleString("en-IN", { maximumFractionDigits: 1 })}</td>
+                    <td style="padding: 8px 10px; text-align: center;">
+                        <span style="display: inline-block; min-width: 74px; padding: 3px 10px; border-radius: 5px; font-size: 0.74rem; font-weight: 800; ${badgeStyle}">
+                            ${escapeHtml(st)}
                         </span>
                     </td>
+                    <td style="padding: 8px 10px; text-align: right; color: ${pcQty > 0 ? "#7c3aed" : "#94a3b8"}; font-weight: ${pcQty > 0 ? "700" : "500"};">${pcQty.toLocaleString("en-IN", { maximumFractionDigits: 1 })}</td>
+                    <td style="padding: 8px 10px; text-align: right; color: ${rejQty > 0 ? "#dc2626" : "#94a3b8"}; font-weight: ${rejQty > 0 ? "700" : "500"};">${rejQty.toLocaleString("en-IN", { maximumFractionDigits: 1 })}</td>
+                    <td style="padding: 8px 10px; text-align: center; color: #475569; font-size: 0.78rem; font-weight: 600;">${escapeHtml(row.source_of_supply || "Inhouse")}</td>
                 </tr>
             `;
         });
@@ -14055,10 +14080,12 @@ function renderFgRygTable(items, summary) {
     const setFoot = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
     setFoot("fgRygFooterTotalLabel", summary.isFiltered ? `Filtered Total (${items.length} Parts)` : `Total (${items.length} Parts)`);
     setFoot("fgRygFooterTotalToc", Number(summary.totalToc || 0).toLocaleString("en-IN", { maximumFractionDigits: 1 }));
+    setFoot("fgRygFooterTotalFg", Number(summary.totalFg || 0).toLocaleString("en-IN", { maximumFractionDigits: 1 }));
+    setFoot("fgRygFooterTotalGodown", Number(summary.totalGodown || 0).toLocaleString("en-IN", { maximumFractionDigits: 1 }));
     setFoot("fgRygFooterTotalStock", Number(summary.totalStock || 0).toLocaleString("en-IN", { maximumFractionDigits: 1 }));
-    const sf = summary.totalShortfall || 0;
-    setFoot("fgRygFooterTotalShortfall", (sf > 0 ? "+" : "") + Number(sf).toLocaleString("en-IN", { maximumFractionDigits: 1 }));
     setFoot("fgRygFooterAvgRatio", `${summary.avgRatio || "0.0"}%`);
+    setFoot("fgRygFooterTotalPc", Number(summary.totalPc || 0).toLocaleString("en-IN", { maximumFractionDigits: 1 }));
+    setFoot("fgRygFooterTotalRejection", Number(summary.totalRejection || 0).toLocaleString("en-IN", { maximumFractionDigits: 1 }));
 }
 
 function exportFgRygCsv() {
@@ -14067,21 +14094,21 @@ function exportFgRygCsv() {
         alert("No FG RYG rows to export.");
         return;
     }
-    const headers = ["Sl.No", "Group", "Part No", "Description", "TOC Qty", "Live FG Stock", "Shortfall/Excess", "Stock %", "RYG Status", "Store"];
+    const headers = ["S.NO", "Item Code", "Item Desc", "TOC Stock", "FG", "Godown", "Total FG", "Colour Code", "PC", "Rejection", "Source of Supply"];
     const lines = [headers.join(",")];
     items.forEach(r => {
-        const diff = Number(r.fg_stock || 0) - Number(r.toc_qty || 0);
         const vals = [
             r.sl_no ?? "",
-            r.group || "",
             r.part_no || "",
             r.description || "",
             r.toc_qty ?? 0,
+            r.fg_qty ?? 0,
+            r.godown_qty ?? 0,
             r.fg_stock ?? 0,
-            diff,
-            `${r.ratio_pct ?? 0}%`,
-            r.status_label || r.status || "",
-            r.store_desc || ""
+            r.status || "",
+            r.pc_qty ?? 0,
+            r.rejection_qty ?? 0,
+            r.source_of_supply || "Inhouse"
         ].map(v => `"${String(v).replace(/"/g, '""')}"`);
         lines.push(vals.join(","));
     });
@@ -14089,7 +14116,7 @@ function exportFgRygCsv() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `FG_RYG_${currentFgRygGroup}_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `Inhouse_FG_RYG_${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -14105,25 +14132,26 @@ function exportFgRygPdf() {
     const w = window.open("", "_blank");
     if (!w) return;
     const rowsHtml = items.map(r => {
-        const diff = Number(r.fg_stock || 0) - Number(r.toc_qty || 0);
         return `<tr>
             <td style="text-align:center;">${r.sl_no ?? ""}</td>
-            <td>${escapeHtml(r.group || "")}</td>
             <td style="font-weight:700;">${escapeHtml(r.part_no || "")}</td>
             <td>${escapeHtml(r.description || "")}</td>
             <td style="text-align:right;">${Number(r.toc_qty || 0).toLocaleString("en-IN")}</td>
+            <td style="text-align:right;">${Number(r.fg_qty || 0).toLocaleString("en-IN")}</td>
+            <td style="text-align:right;">${Number(r.godown_qty || 0).toLocaleString("en-IN")}</td>
             <td style="text-align:right;font-weight:700;">${Number(r.fg_stock || 0).toLocaleString("en-IN")}</td>
-            <td style="text-align:right;">${diff > 0 ? "+" : ""}${diff.toLocaleString("en-IN")}</td>
-            <td style="text-align:center;">${Number(r.ratio_pct || 0).toFixed(1)}%</td>
-            <td style="text-align:center;font-weight:700;">${escapeHtml(r.status_label || r.status || "")}</td>
+            <td style="text-align:center;font-weight:700;">${escapeHtml(r.status || "")}</td>
+            <td style="text-align:right;">${Number(r.pc_qty || 0).toLocaleString("en-IN")}</td>
+            <td style="text-align:right;">${Number(r.rejection_qty || 0).toLocaleString("en-IN")}</td>
+            <td style="text-align:center;">${escapeHtml(r.source_of_supply || "Inhouse")}</td>
         </tr>`;
     }).join("");
-    w.document.write(`<!DOCTYPE html><html><head><title>FG RYG Report (${escapeHtml(currentFgRygGroup)})</title>
-        <style>body{font-family:Arial,sans-serif;padding:20px;color:#0f172a;}h2{margin:0 0 6px 0;}p{margin:0 0 14px 0;color:#475569;font-size:12px;}table{width:100%;border-collapse:collapse;font-size:11px;}th,td{border:1px solid #cbd5e1;padding:6px 8px;}th{background:#f1f5f9;}</style>
+    w.document.write(`<!DOCTYPE html><html><head><title>Inhouse FG RYG Report</title>
+        <style>body{font-family:Arial,sans-serif;padding:20px;color:#0f172a;}h2{margin:0 0 6px 0;}p{margin:0 0 14px 0;color:#475569;font-size:12px;}table{width:100%;border-collapse:collapse;font-size:10.5px;}th,td{border:1px solid #cbd5e1;padding:5px 7px;}th{background:#f1f5f9;}</style>
         </head><body>
-        <h2>FG Reorder Level &amp; Dynamic RYG Report (${escapeHtml(currentFgRygGroup)})</h2>
+        <h2>Inhouse FG Reorder Level &amp; Dynamic RYG Report</h2>
         <p>Generated on ${new Date().toLocaleString()} &bull; Filter: ${escapeHtml(currentFgRygFilter)} &bull; Parts: ${items.length}</p>
-        <table><thead><tr><th>#</th><th>Group</th><th>Part No</th><th>Description</th><th>TOC Qty</th><th>FG Stock</th><th>Diff</th><th>Stock %</th><th>Status</th></tr></thead>
+        <table><thead><tr><th>S.NO</th><th>Item Code</th><th>Item Desc</th><th>TOC Stock</th><th>FG</th><th>Godown</th><th>Total FG</th><th>Colour Code</th><th>PC</th><th>Rejection</th><th>Source</th></tr></thead>
         <tbody>${rowsHtml}</tbody></table></body></html>`);
     w.document.close();
     setTimeout(() => { try { w.focus(); w.print(); } catch (_) {} }, 250);
