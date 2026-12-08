@@ -882,13 +882,15 @@ def bulk_import_mrp(rows, company_id=None, default_month_year=None):
     if not rows:
         return {"success": False, "error": "No data rows provided in CSV"}
 
-    # 1. Fetch registered parts for this company to allow case & formatting normalization
-    parts_url = f"{SUPABASE_URL}/rest/v1/parts?select=part_no&company_id=eq.{company_id}&limit=2000"
+    # 1. Fetch registered parts to allow case & formatting normalization and auto-register missing parts
+    parts_url = f"{SUPABASE_URL}/rest/v1/parts?select=part_no&limit=5000"
     all_parts = _safe_supabase_get(parts_url, company_id=company_id) or []
     part_lookup = {}
+    registered_parts_exact = set()
     for p in all_parts:
         pno = p.get("part_no") or ""
         if pno:
+            registered_parts_exact.add(pno)
             part_lookup[pno] = pno
             p_clean = re.sub(r'[^A-Z0-9]', '', pno.upper())
             part_lookup[p_clean] = pno
@@ -991,24 +993,68 @@ def bulk_import_mrp(rows, company_id=None, default_month_year=None):
 
     headers = _get_headers()
 
-    # 5. Execute Updates
-    for upd in to_update:
-        upd_id = upd["id"]
-        patch_payload = {
-            "monthly_schedule": upd["monthly_schedule"],
-            "current_stock": upd["current_stock"],
-            "status": upd["status"],
-            "updated_at": upd["updated_at"]
-        }
-        patch_url = f"{SUPABASE_URL}/rest/v1/mrp?id=eq.{upd_id}"
-        try:
-            res = requests.patch(patch_url, headers=headers, json=patch_payload, timeout=8)
-            if res.status_code in (200, 204):
-                updated_count += 1
-            else:
-                skipped.append(f"Update failed for '{upd['part_no']}': {res.text}")
-        except Exception as e:
-            skipped.append(f"Update error for '{upd['part_no']}': {str(e)}")
+    # 4b. Auto-register any missing part numbers in `parts` master so FK `mrp_part_no_fkey` never fails
+    missing_parts = []
+    seen_missing = set()
+    for ins in to_insert:
+        pno = ins["part_no"]
+        if pno not in registered_parts_exact and pno not in seen_missing:
+            seen_missing.add(pno)
+            missing_parts.append({"part_no": pno, "company_id": company_id})
+    if missing_parts:
+        parts_upsert_headers = {**headers, "Prefer": "resolution=ignore-duplicates,return=minimal"}
+        for i in range(0, len(missing_parts), 100):
+            try:
+                requests.post(
+                    f"{SUPABASE_URL}/rest/v1/parts?on_conflict=part_no",
+                    headers=parts_upsert_headers,
+                    json=missing_parts[i:i + 100],
+                    timeout=12
+                )
+            except Exception as pe:
+                logger.warning(f"Auto-register missing parts warning: {pe}")
+
+    # 5. Execute Batch Updates (fast upsert in chunks of 100 instead of 1-by-1 PATCH)
+    if to_update:
+        upsert_headers = {**headers, "Prefer": "resolution=merge-duplicates,return=minimal"}
+        upsert_url = f"{SUPABASE_URL}/rest/v1/mrp?on_conflict=id"
+        for i in range(0, len(to_update), 100):
+            chunk = [
+                {
+                    "id": u["id"],
+                    "company_id": company_id,
+                    "part_no": u["part_no"],
+                    "monthly_schedule": u["monthly_schedule"],
+                    "current_stock": u["current_stock"],
+                    "status": u["status"],
+                    "updated_at": u["updated_at"]
+                }
+                for u in to_update[i:i + 100]
+            ]
+            try:
+                res = requests.post(upsert_url, headers=upsert_headers, json=chunk, timeout=15)
+                if res.status_code in (200, 201, 204):
+                    updated_count += len(chunk)
+                else:
+                    # Fallback single PATCH on chunk error
+                    for upd in to_update[i:i + 100]:
+                        upd_id = upd["id"]
+                        patch_payload = {
+                            "monthly_schedule": upd["monthly_schedule"],
+                            "current_stock": upd["current_stock"],
+                            "status": upd["status"],
+                            "updated_at": upd["updated_at"]
+                        }
+                        try:
+                            p_res = requests.patch(f"{SUPABASE_URL}/rest/v1/mrp?id=eq.{upd_id}", headers=headers, json=patch_payload, timeout=8)
+                            if p_res.status_code in (200, 204):
+                                updated_count += 1
+                            else:
+                                skipped.append(f"Update failed for '{upd['part_no']}': {p_res.text[:140]}")
+                        except Exception as pe:
+                            skipped.append(f"Update error for '{upd['part_no']}': {str(pe)}")
+            except Exception as e:
+                skipped.append(f"Batch update error: {str(e)}")
 
     # 6. Execute Inserts in chunks of 50 (with automatic ID refresh on primary key collision)
     batch_size = 50

@@ -2587,7 +2587,7 @@ def add_mrp_endpoint():
 @app.route("/api/mrp/upload-csv", methods=["POST"])
 def upload_mrp_csv_endpoint():
     """ERP team bulk uploads monthly MRP demand & stock schedules via CSV"""
-    role = session.get("role") or ""
+    role = (session.get("role") or "").strip().lower()
     if role != "erp":
         return jsonify({"error": "Unauthorized: Only the ERP Team can upload MRP schedules."}), 403
 

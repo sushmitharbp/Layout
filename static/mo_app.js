@@ -7354,8 +7354,15 @@ async function submitMrpCsvUpload(e) {
             }
             await loadStats();
         } else {
-            const err = await res.json();
-            alert(`Failed to import MRP CSV: ${err.error || 'Server error'}`);
+            const rawText = await res.text();
+            let errMsg = `HTTP ${res.status}`;
+            try {
+                const err = JSON.parse(rawText);
+                errMsg = err.error || errMsg;
+            } catch (_) {
+                if (rawText) errMsg = `${errMsg}: ${rawText.slice(0, 120)}`;
+            }
+            alert(`Failed to import MRP CSV: ${errMsg}`);
         }
     } catch (err) {
         console.error("MRP CSV import failed:", err);
