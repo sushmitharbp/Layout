@@ -14043,7 +14043,7 @@ function renderFgRygTable(items, summary) {
     if (!items || items.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="15" style="text-align: center; padding: 32px; color: #94a3b8;">
+                <td colspan="9" style="text-align: center; padding: 32px; color: #94a3b8;">
                     <i class="fa-solid fa-folder-open" style="font-size: 1.5rem; margin-bottom: 6px; display: block;"></i>
                     No FG parts found matching "${escapeHtml(currentFgRygSearch || currentFgRygFilter)}".
                 </td>
@@ -14051,42 +14051,47 @@ function renderFgRygTable(items, summary) {
         `;
     } else {
         const fmt = (n) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 1 });
+        const fmtRaw = (n) => Number(n || 0);
         let rowsHtml = "";
         items.forEach((row, idx) => {
-            const beforeSt = (row.before_status || "BLACK").toUpperCase();
-            const afterSt = (row.status || "BLACK").toUpperCase();
-            const badgeStyle = _fgRygBadgeStyle(beforeSt);
-            const afterBadgeStyle = _fgRygBadgeStyle(afterSt);
+            const st = (row.status || "BLACK").toUpperCase();
+            const badgeStyle = _fgRygBadgeStyle(st);
 
-            const wFg = Number(row.waiting_fg_qty || 0);
-            const uQc = Number(row.under_qc_qty || 0);
-            const pcQ = Number(row.pc_qty || 0);
-            const wPc = Number(row.waiting_pc_qty || 0);
+            const fgQ = fmtRaw(row.fg_qty);
+            const gdQ = fmtRaw(row.godown_qty);
+            const wFg = fmtRaw(row.waiting_fg_qty);
+            const uQc = fmtRaw(row.under_qc_qty);
+            const pcQ = fmtRaw(row.pc_qty);
+            const wPc = fmtRaw(row.waiting_pc_qty);
             const tot = Number(row.pipeline_total || 0);
             const rwQ = Number(row.rework_qty || 0);
             const rjQ = Number(row.rejection_qty || 0);
 
+            const seg = (val, label) => val > 0
+                ? `<span title="${label}" style="font-weight:700;color:#0284c7;">${val}</span>`
+                : `<span title="${label}" style="color:#94a3b8;">0</span>`;
+            const breakdownHtml = [
+                seg(fgQ, "FG"),
+                seg(gdQ, "Godown"),
+                seg(wFg, "Waiting for FG entry"),
+                seg(uQc, "Under QC"),
+                seg(pcQ, "PC"),
+                seg(wPc, "Waiting for PC entry"),
+            ].join(' <span style="color:#cbd5e1;font-weight:700;">+</span> ');
+
             rowsHtml += `
                 <tr style="border-bottom: 1px solid #f1f5f9;">
-                    <td style="padding: 7px 8px; text-align: center; color: #64748b; font-weight: 600;">${row.sl_no ?? (idx + 1)}</td>
-                    <td style="padding: 7px 10px; font-weight: 700; color: #0f172a; font-family: ui-monospace, monospace;">${escapeHtml(row.part_no || "")}</td>
-                    <td style="padding: 7px 10px; color: #334155; font-size: 0.78rem;">${escapeHtml(row.description || "-")}</td>
-                    <td style="padding: 7px 8px; text-align: right; font-weight: 700; color: #334155;">${fmt(row.toc_qty)}</td>
-                    <td style="padding: 7px 8px; text-align: right; font-weight: 700; color: #0284c7;">${fmt(row.fg_qty)}</td>
-                    <td style="padding: 7px 8px; text-align: right; font-weight: 700; color: #0369a1;">${fmt(row.godown_qty)}</td>
-                    <td style="padding: 7px 8px; text-align: center;">
-                        <span style="display: inline-block; min-width: 68px; padding: 3px 8px; border-radius: 4px; font-size: 0.72rem; font-weight: 800; ${badgeStyle}">${escapeHtml(beforeSt)}</span>
+                    <td style="padding: 8px 10px; text-align: center; color: #64748b; font-weight: 600;">${row.sl_no ?? (idx + 1)}</td>
+                    <td style="padding: 8px 12px; font-weight: 700; color: #0f172a; font-family: ui-monospace, monospace;">${escapeHtml(row.part_no || "")}</td>
+                    <td style="padding: 8px 12px; color: #334155; font-size: 0.8rem;">${escapeHtml(row.description || "-")}</td>
+                    <td style="padding: 8px 10px; text-align: right; font-weight: 700; color: #334155;">${fmt(row.toc_qty)}</td>
+                    <td style="padding: 8px 12px; text-align: center; font-family: ui-monospace, monospace; font-size: 0.82rem; white-space: nowrap;">${breakdownHtml}</td>
+                    <td style="padding: 8px 10px; text-align: right; font-weight: 800; color: #0f172a; background: #eff6ff; font-size: 0.88rem;">${fmt(tot)}</td>
+                    <td style="padding: 8px 10px; text-align: center;">
+                        <span style="display: inline-block; min-width: 72px; padding: 3px 10px; border-radius: 5px; font-size: 0.74rem; font-weight: 800; ${badgeStyle}">${escapeHtml(st)}</span>
                     </td>
-                    <td style="padding: 7px 8px; text-align: right; color: ${wFg > 0 ? "#0f172a" : "#94a3b8"}; font-weight: ${wFg > 0 ? "600" : "400"};">${fmt(wFg)}</td>
-                    <td style="padding: 7px 8px; text-align: right; color: ${uQc > 0 ? "#0f172a" : "#94a3b8"};">${fmt(uQc)}</td>
-                    <td style="padding: 7px 8px; text-align: right; color: ${pcQ > 0 ? "#7c3aed" : "#94a3b8"}; font-weight: ${pcQ > 0 ? "600" : "400"};">${fmt(pcQ)}</td>
-                    <td style="padding: 7px 8px; text-align: right; color: ${wPc > 0 ? "#0f172a" : "#94a3b8"}; font-weight: ${wPc > 0 ? "600" : "400"};">${fmt(wPc)}</td>
-                    <td style="padding: 7px 8px; text-align: right; font-weight: 800; color: #0f172a; background: #eff6ff;">${fmt(tot)}</td>
-                    <td style="padding: 7px 8px; text-align: center;">
-                        <span style="display: inline-block; min-width: 68px; padding: 3px 8px; border-radius: 4px; font-size: 0.72rem; font-weight: 800; ${afterBadgeStyle}">${escapeHtml(afterSt)}</span>
-                    </td>
-                    <td style="padding: 7px 8px; text-align: right; color: ${rwQ > 0 ? "#d97706" : "#94a3b8"}; font-weight: ${rwQ > 0 ? "700" : "400"};">${fmt(rwQ)}</td>
-                    <td style="padding: 7px 8px; text-align: right; color: ${rjQ > 0 ? "#dc2626" : "#94a3b8"}; font-weight: ${rjQ > 0 ? "700" : "400"};">${fmt(rjQ)}</td>
+                    <td style="padding: 8px 10px; text-align: right; color: ${rwQ > 0 ? "#d97706" : "#94a3b8"}; font-weight: ${rwQ > 0 ? "700" : "400"};">${fmt(rwQ)}</td>
+                    <td style="padding: 8px 10px; text-align: right; color: ${rjQ > 0 ? "#dc2626" : "#94a3b8"}; font-weight: ${rjQ > 0 ? "700" : "400"};">${fmt(rjQ)}</td>
                 </tr>
             `;
         });
@@ -14097,13 +14102,7 @@ function renderFgRygTable(items, summary) {
     const fmtF = (n) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 1 });
     setFoot("fgRygFooterTotalLabel", summary.isFiltered ? `Filtered Total (${items.length} Parts)` : `Total (${items.length} Parts)`);
     setFoot("fgRygFooterTotalToc", fmtF(summary.totalToc));
-    setFoot("fgRygFooterTotalFg", fmtF(summary.totalFg));
-    setFoot("fgRygFooterTotalGodown", fmtF(summary.totalGodown));
-    setFoot("fgRygFooterAvgRatio", `${summary.avgRatio || "0.0"}%`);
-    setFoot("fgRygFooterTotalWaitingFg", fmtF(summary.totalWaitingFg));
-    setFoot("fgRygFooterTotalUnderQc", fmtF(summary.totalUnderQc));
-    setFoot("fgRygFooterTotalPc", fmtF(summary.totalPc));
-    setFoot("fgRygFooterTotalWaitingPc", fmtF(summary.totalWaitingPc));
+    setFoot("fgRygFooterBreakdown", `${fmtF(summary.totalFg)} + ${fmtF(summary.totalGodown)} + ${fmtF(summary.totalWaitingFg)} + ${fmtF(summary.totalUnderQc)} + ${fmtF(summary.totalPc)} + ${fmtF(summary.totalWaitingPc)}`);
     setFoot("fgRygFooterTotalPipeline", fmtF(summary.totalPipeline));
     setFoot("fgRygFooterAfterRatio", `${summary.afterRatio || "0.0"}%`);
     setFoot("fgRygFooterTotalRework", fmtF(summary.totalRework));
@@ -14117,17 +14116,16 @@ function exportFgRygCsv() {
         return;
     }
     const headers = [
-        "S.NO", "Item Code", "Item Desc", "TOC Stock", "FG", "Godown", "Colour Code",
-        "Waiting for FG entry", "Under QC", "PC", "Waiting for PC entry", "Total", "After Colour Code",
+        "S.NO", "Item Code", "Item Desc", "TOC Stock",
+        "Stock Breakdown (FG+Godown+WaitFG+QC+PC+WaitPC)", "Total", "Colour Code",
         "Rework", "Rejection"
     ];
     const lines = [headers.join(",")];
     items.forEach(r => {
+        const brk = `${r.fg_qty ?? 0}+${r.godown_qty ?? 0}+${r.waiting_fg_qty ?? 0}+${r.under_qc_qty ?? 0}+${r.pc_qty ?? 0}+${r.waiting_pc_qty ?? 0}`;
         const vals = [
             r.sl_no ?? "", r.part_no || "", r.description || "", r.toc_qty ?? 0,
-            r.fg_qty ?? 0, r.godown_qty ?? 0, r.before_status || "",
-            r.waiting_fg_qty ?? 0, r.under_qc_qty ?? 0, r.pc_qty ?? 0, r.waiting_pc_qty ?? 0,
-            r.pipeline_total ?? 0, r.status || "",
+            brk, r.pipeline_total ?? 0, r.status || "",
             r.rework_qty ?? 0, r.rejection_qty ?? 0
         ].map(v => `"${String(v).replace(/"/g, '""')}"`);
         lines.push(vals.join(","));
@@ -14151,29 +14149,26 @@ function exportFgRygPdf() {
     }
     const w = window.open("", "_blank");
     if (!w) return;
-    const rowsHtml = items.map(r => `<tr>
+    const rowsHtml = items.map(r => {
+        const brk = `${r.fg_qty ?? 0} + ${r.godown_qty ?? 0} + ${r.waiting_fg_qty ?? 0} + ${r.under_qc_qty ?? 0} + ${r.pc_qty ?? 0} + ${r.waiting_pc_qty ?? 0}`;
+        return `<tr>
         <td style="text-align:center;">${r.sl_no ?? ""}</td>
         <td style="font-weight:700;">${escapeHtml(r.part_no || "")}</td>
         <td>${escapeHtml(r.description || "")}</td>
         <td style="text-align:right;">${Number(r.toc_qty || 0).toLocaleString("en-IN")}</td>
-        <td style="text-align:right;">${Number(r.fg_qty || 0).toLocaleString("en-IN")}</td>
-        <td style="text-align:right;">${Number(r.godown_qty || 0).toLocaleString("en-IN")}</td>
-        <td style="text-align:center;font-weight:700;">${escapeHtml(r.before_status || "")}</td>
-        <td style="text-align:right;">${Number(r.waiting_fg_qty || 0).toLocaleString("en-IN")}</td>
-        <td style="text-align:right;">${Number(r.under_qc_qty || 0).toLocaleString("en-IN")}</td>
-        <td style="text-align:right;">${Number(r.pc_qty || 0).toLocaleString("en-IN")}</td>
-        <td style="text-align:right;">${Number(r.waiting_pc_qty || 0).toLocaleString("en-IN")}</td>
+        <td style="text-align:center;font-family:monospace;">${brk}</td>
         <td style="text-align:right;font-weight:700;">${Number(r.pipeline_total || 0).toLocaleString("en-IN")}</td>
         <td style="text-align:center;font-weight:700;">${escapeHtml(r.status || "")}</td>
         <td style="text-align:right;">${Number(r.rework_qty || 0).toLocaleString("en-IN")}</td>
         <td style="text-align:right;">${Number(r.rejection_qty || 0).toLocaleString("en-IN")}</td>
-    </tr>`).join("");
+    </tr>`;
+    }).join("");
     w.document.write(`<!DOCTYPE html><html><head><title>Inhouse FG RYG Report</title>
-        <style>body{font-family:Arial,sans-serif;padding:16px;color:#0f172a;}h2{margin:0 0 6px 0;}p{margin:0 0 12px 0;color:#475569;font-size:11px;}table{width:100%;border-collapse:collapse;font-size:9.5px;}th,td{border:1px solid #cbd5e1;padding:4px 5px;}th{background:#f1f5f9;}</style>
+        <style>body{font-family:Arial,sans-serif;padding:16px;color:#0f172a;}h2{margin:0 0 6px 0;}p{margin:0 0 12px 0;color:#475569;font-size:11px;}table{width:100%;border-collapse:collapse;font-size:10px;}th,td{border:1px solid #cbd5e1;padding:5px 6px;}th{background:#f1f5f9;}</style>
         </head><body>
         <h2>Inhouse FG Reorder Level &amp; Dynamic RYG Report</h2>
         <p>Generated on ${new Date().toLocaleString()} &bull; Filter: ${escapeHtml(currentFgRygFilter)} &bull; Parts: ${items.length}</p>
-        <table><thead><tr><th>S.NO</th><th>Item Code</th><th>Item Desc</th><th>TOC Stock</th><th>FG</th><th>Godown</th><th>Colour Code</th><th>Waiting FG</th><th>Under QC</th><th>PC</th><th>Waiting PC</th><th>Total</th><th>After Colour</th><th>Rework</th><th>Rejection</th></tr></thead>
+        <table><thead><tr><th>S.NO</th><th>Item Code</th><th>Item Desc</th><th>TOC Stock</th><th>FG + Godown + Wait FG + QC + PC + Wait PC</th><th>Total</th><th>Colour Code</th><th>Rework</th><th>Rejection</th></tr></thead>
         <tbody>${rowsHtml}</tbody></table></body></html>`);
     w.document.close();
     setTimeout(() => { try { w.focus(); w.print(); } catch (_) {} }, 250);

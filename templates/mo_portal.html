@@ -981,26 +981,23 @@
                     <table id="fgRygTable" style="width: 100%; border-collapse: collapse; font-size: 0.8rem;">
                         <thead style="background: #f8fafc; border-bottom: 2px solid #e2e8f0; position: sticky; top: 0; z-index: 2;">
                             <tr>
-                                <th style="padding: 9px 8px; text-align: center; color: #475569; font-weight: 700; width: 44px;">S.NO</th>
-                                <th style="padding: 9px 10px; text-align: left; color: #475569; font-weight: 700; min-width: 115px;">Item Code</th>
-                                <th style="padding: 9px 10px; text-align: left; color: #475569; font-weight: 700; min-width: 180px;">Item Desc</th>
-                                <th style="padding: 9px 8px; text-align: right; color: #475569; font-weight: 700;">TOC Stock</th>
-                                <th style="padding: 9px 8px; text-align: right; color: #475569; font-weight: 700;">FG</th>
-                                <th style="padding: 9px 8px; text-align: right; color: #475569; font-weight: 700;">Godown</th>
-                                <th style="padding: 9px 8px; text-align: center; color: #475569; font-weight: 700; min-width: 88px;">Colour Code</th>
-                                <th style="padding: 9px 8px; text-align: right; color: #475569; font-weight: 700;">Waiting for FG entry</th>
-                                <th style="padding: 9px 8px; text-align: right; color: #475569; font-weight: 700;">Under QC</th>
-                                <th style="padding: 9px 8px; text-align: right; color: #475569; font-weight: 700;">PC</th>
-                                <th style="padding: 9px 8px; text-align: right; color: #475569; font-weight: 700;">Waiting for PC entry</th>
-                                <th style="padding: 9px 8px; text-align: right; color: #0f172a; font-weight: 800; background: #eff6ff;">Total</th>
-                                <th style="padding: 9px 8px; text-align: center; color: #475569; font-weight: 700; min-width: 96px;">After Colour Code</th>
-                                <th style="padding: 9px 8px; text-align: right; color: #475569; font-weight: 700;">Rework</th>
-                                <th style="padding: 9px 8px; text-align: right; color: #475569; font-weight: 700;">Rejection</th>
+                                <th style="padding: 10px 10px; text-align: center; color: #475569; font-weight: 700; width: 48px;">S.NO</th>
+                                <th style="padding: 10px 12px; text-align: left; color: #475569; font-weight: 700; min-width: 120px;">Item Code</th>
+                                <th style="padding: 10px 12px; text-align: left; color: #475569; font-weight: 700; min-width: 200px;">Item Desc</th>
+                                <th style="padding: 10px 10px; text-align: right; color: #475569; font-weight: 700; width: 95px;">TOC Stock</th>
+                                <th style="padding: 10px 12px; text-align: center; color: #475569; font-weight: 700; min-width: 230px;">
+                                    Stock Breakdown
+                                    <div style="font-size: 0.66rem; font-weight: 500; color: #64748b; margin-top: 2px;">FG + Godown + Wait FG + QC + PC + Wait PC</div>
+                                </th>
+                                <th style="padding: 10px 10px; text-align: right; color: #0f172a; font-weight: 800; background: #eff6ff; width: 90px;">Total</th>
+                                <th style="padding: 10px 10px; text-align: center; color: #475569; font-weight: 700; width: 110px;">Colour Code</th>
+                                <th style="padding: 10px 10px; text-align: right; color: #475569; font-weight: 700; width: 80px;">Rework</th>
+                                <th style="padding: 10px 10px; text-align: right; color: #475569; font-weight: 700; width: 85px;">Rejection</th>
                             </tr>
                         </thead>
                         <tbody id="fgRygTableBody">
                             <tr>
-                                <td colspan="15" style="text-align: center; padding: 32px; color: #64748b;">
+                                <td colspan="9" style="text-align: center; padding: 32px; color: #64748b;">
                                     <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 1.2rem; color: #0284c7;"></i>
                                     <div style="margin-top: 8px; font-weight: 600;">Loading Inhouse FG RYG data from Tara ERP...</div>
                                 </td>
@@ -1008,21 +1005,15 @@
                         </tbody>
                         <tfoot style="background: #fffbeb; font-weight: 800; border-top: 2px solid #fde68a;">
                             <tr>
-                                <td colspan="3" style="padding: 9px 10px; text-align: right; color: #92400e; font-size: 0.85rem;" id="fgRygFooterTotalLabel">
+                                <td colspan="3" style="padding: 10px 12px; text-align: right; color: #92400e; font-size: 0.88rem;" id="fgRygFooterTotalLabel">
                                     Total
                                 </td>
-                                <td style="padding: 9px 8px; text-align: right; color: #92400e;" id="fgRygFooterTotalToc">0</td>
-                                <td style="padding: 9px 8px; text-align: right; color: #0284c7;" id="fgRygFooterTotalFg">0</td>
-                                <td style="padding: 9px 8px; text-align: right; color: #0369a1;" id="fgRygFooterTotalGodown">0</td>
-                                <td style="padding: 9px 8px; text-align: center; color: #b45309;" id="fgRygFooterAvgRatio">0%</td>
-                                <td style="padding: 9px 8px; text-align: right; color: #475569;" id="fgRygFooterTotalWaitingFg">0</td>
-                                <td style="padding: 9px 8px; text-align: right; color: #475569;" id="fgRygFooterTotalUnderQc">0</td>
-                                <td style="padding: 9px 8px; text-align: right; color: #7c3aed;" id="fgRygFooterTotalPc">0</td>
-                                <td style="padding: 9px 8px; text-align: right; color: #475569;" id="fgRygFooterTotalWaitingPc">0</td>
-                                <td style="padding: 9px 8px; text-align: right; color: #0f172a; background: #dbeafe;" id="fgRygFooterTotalPipeline">0</td>
-                                <td style="padding: 9px 8px; text-align: center; color: #1d4ed8;" id="fgRygFooterAfterRatio">0%</td>
-                                <td style="padding: 9px 8px; text-align: right; color: #d97706;" id="fgRygFooterTotalRework">0</td>
-                                <td style="padding: 9px 8px; text-align: right; color: #dc2626;" id="fgRygFooterTotalRejection">0</td>
+                                <td style="padding: 10px 10px; text-align: right; color: #92400e;" id="fgRygFooterTotalToc">0</td>
+                                <td style="padding: 10px 12px; text-align: center; color: #0284c7; font-family: ui-monospace, monospace; font-size: 0.78rem;" id="fgRygFooterBreakdown">0 + 0 + 0 + 0 + 0 + 0</td>
+                                <td style="padding: 10px 10px; text-align: right; color: #0f172a; background: #dbeafe;" id="fgRygFooterTotalPipeline">0</td>
+                                <td style="padding: 10px 10px; text-align: center; color: #1d4ed8;" id="fgRygFooterAfterRatio">0%</td>
+                                <td style="padding: 10px 10px; text-align: right; color: #d97706;" id="fgRygFooterTotalRework">0</td>
+                                <td style="padding: 10px 10px; text-align: right; color: #dc2626;" id="fgRygFooterTotalRejection">0</td>
                             </tr>
                         </tfoot>
                     </table>
@@ -2908,7 +2899,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
     <!-- Scripts -->
-    <script src="/static/mo_app.js?v=181"></script>
+    <script src="/static/mo_app.js?v=182"></script>
     <script src="/static/mo_chat_widget.js?v=3"></script>
 </body>
 
