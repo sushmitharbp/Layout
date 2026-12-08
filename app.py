@@ -2584,41 +2584,49 @@ def add_mrp_endpoint():
     return jsonify(res), 201
 
 
+@app.errorhandler(500)
+def handle_api_500(err):
+    if (request.path or "").startswith("/api/"):
+        orig = getattr(err, "original_exception", err)
+        return jsonify({"error": f"{type(orig).__name__}: {str(orig)}"}), 500
+    return "<h1>Internal Server Error</h1>", 500
+
+
 @app.route("/api/mrp/upload-csv", methods=["POST"])
 def upload_mrp_csv_endpoint():
     """ERP team bulk uploads monthly MRP demand & stock schedules via CSV"""
-    role = (session.get("role") or "").strip().lower()
-    if role != "erp":
-        return jsonify({"error": "Unauthorized: Only the ERP Team can upload MRP schedules."}), 403
-
-    company_id = session.get("company_id") or "PEPIPL"
-    month_year = request.form.get("month_year") or request.args.get("month_year") or datetime.now().strftime("%Y-%m")
-
-    rows = []
-    # 1. Check for JSON payload (client-side pre-parsed rows)
-    if request.is_json:
-        payload = request.get_json(silent=True) or {}
-        rows = payload.get("rows") or []
-        month_year = payload.get("month_year") or month_year
-    # 2. Check for multipart/form-data CSV file
-    elif "file" in request.files:
-        uploaded_file = request.files["file"]
-        if not uploaded_file.filename:
-            return jsonify({"error": "No CSV file selected"}), 400
-
-        import csv
-        import io
-        content = uploaded_file.stream.read().decode("utf-8-sig", errors="replace")
-        stream = io.StringIO(content)
-        reader = csv.DictReader(stream)
-        for r in reader:
-            clean_r = {str(k).strip(): str(v).strip() for k, v in r.items() if k is not None}
-            rows.append(clean_r)
-
-    if not rows:
-        return jsonify({"error": "No valid data rows found in uploaded CSV. Please check columns."}), 400
-
     try:
+        role = (session.get("role") or "").strip().lower()
+        if role != "erp":
+            return jsonify({"error": "Unauthorized: Only the ERP Team can upload MRP schedules."}), 403
+
+        company_id = session.get("company_id") or "PEPIPL"
+        month_year = request.form.get("month_year") or request.args.get("month_year") or datetime.now().strftime("%Y-%m")
+
+        rows = []
+        # 1. Check for JSON payload (client-side pre-parsed rows)
+        if request.is_json:
+            payload = request.get_json(silent=True) or {}
+            rows = payload.get("rows") or []
+            month_year = payload.get("month_year") or month_year
+        # 2. Check for multipart/form-data CSV file
+        elif "file" in request.files:
+            uploaded_file = request.files["file"]
+            if not uploaded_file.filename:
+                return jsonify({"error": "No CSV file selected"}), 400
+
+            import csv
+            import io
+            content = uploaded_file.stream.read().decode("utf-8-sig", errors="replace")
+            stream = io.StringIO(content)
+            reader = csv.DictReader(stream)
+            for r in reader:
+                clean_r = {str(k).strip(): str(v).strip() for k, v in r.items() if k is not None}
+                rows.append(clean_r)
+
+        if not rows:
+            return jsonify({"error": "No valid data rows found in uploaded CSV. Please check columns."}), 400
+
         res = clean_db.bulk_import_mrp(rows, company_id=company_id, default_month_year=month_year)
         if not res.get("success"):
             return jsonify({"error": res.get("error", "Failed to import MRP CSV")}), 400
@@ -2626,7 +2634,7 @@ def upload_mrp_csv_endpoint():
     except Exception as e:
         import traceback
         traceback.print_exc()
-        return jsonify({"error": f"MRP CSV import exception: {str(e)}"}), 500
+        return jsonify({"error": f"MRP CSV import exception: {type(e).__name__}: {str(e)}"}), 500
 
 
 # ============================================================================

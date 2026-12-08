@@ -901,6 +901,8 @@ def bulk_import_mrp(rows, company_id=None, default_month_year=None):
     skipped = []
 
     for idx, r in enumerate(rows):
+        if not isinstance(r, dict):
+            continue
         # Support flexible column header variations
         raw_pno = str(r.get("part_no") or r.get("part no") or r.get("part") or r.get("item_no") or r.get("item no") or r.get("component") or "").strip()
         if not raw_pno:
@@ -912,12 +914,12 @@ def bulk_import_mrp(rows, company_id=None, default_month_year=None):
         m_year = str(r.get("month_year") or r.get("month-year") or r.get("month") or default_month_year).strip() or default_month_year
 
         try:
-            monthly_schedule = int(float(raw_sched))
+            monthly_schedule = int(float(str(raw_sched).replace(",", "").strip() or 0))
         except (ValueError, TypeError):
             monthly_schedule = 0
 
         try:
-            current_stock = int(float(raw_stock))
+            current_stock = int(float(str(raw_stock).replace(",", "").strip() or 0))
         except (ValueError, TypeError):
             current_stock = 0
 
