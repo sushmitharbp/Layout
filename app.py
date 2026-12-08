@@ -2618,10 +2618,15 @@ def upload_mrp_csv_endpoint():
     if not rows:
         return jsonify({"error": "No valid data rows found in uploaded CSV. Please check columns."}), 400
 
-    res = clean_db.bulk_import_mrp(rows, company_id=company_id, default_month_year=month_year)
-    if not res.get("success"):
-        return jsonify({"error": res.get("error", "Failed to import MRP CSV")}), 400
-    return jsonify(res), 200
+    try:
+        res = clean_db.bulk_import_mrp(rows, company_id=company_id, default_month_year=month_year)
+        if not res.get("success"):
+            return jsonify({"error": res.get("error", "Failed to import MRP CSV")}), 400
+        return jsonify(res), 200
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": f"MRP CSV import exception: {str(e)}"}), 500
 
 
 # ============================================================================

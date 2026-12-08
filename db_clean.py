@@ -943,9 +943,11 @@ def bulk_import_mrp(rows, company_id=None, default_month_year=None):
         return {"success": False, "error": "No valid rows found in CSV", "skipped": skipped}
 
     # 3. Query existing MRP records for all targeted months
+    import urllib.parse
     existing_mrp_map = {}
     for m in months_needed:
-        m_url = f"{SUPABASE_URL}/rest/v1/mrp?month_year=eq.{m}&company_id=eq.{company_id}&select=id,part_no,month_year&limit=5000"
+        m_enc = urllib.parse.quote(str(m), safe="")
+        m_url = f"{SUPABASE_URL}/rest/v1/mrp?month_year=eq.{m_enc}&company_id=eq.{company_id}&select=id,part_no,month_year&limit=5000"
         m_rows = _safe_supabase_get(m_url, company_id=company_id) or []
         for mr in m_rows:
             key = (mr.get("part_no"), mr.get("month_year"))
