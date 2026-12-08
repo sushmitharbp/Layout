@@ -10528,23 +10528,23 @@ function renderOptSvgCutMap(data) {
         const canShowW = p.w >= 18 && p.h >= 10;
         const canShowH = p.w >= 12 && p.h >= 18;
 
-        const fontSize = Math.max(7, Math.min(13, Math.min(p.w, p.h) / 2.8));
-        const topY = p.y + Math.min(14, p.h * 0.25);
-        const leftX = p.x + Math.min(12, p.w * 0.22);
+        const fontSize = Math.max(14, Math.min(48, Math.min(p.w, p.h) * 0.22));
+        const topY = p.y + Math.min(fontSize * 0.85, p.h * 0.24);
+        const leftX = p.x + Math.min(fontSize * 0.85, p.w * 0.22);
         const centerY = p.y + p.h / 2;
 
         let dimLabelsSvg = "";
         if (canShowW) {
             dimLabelsSvg += `
                 <text x="${p.x + p.w / 2}" y="${topY}" 
-                      font-family="system-ui, -apple-system, sans-serif" font-size="${fontSize}" font-weight="600" fill="#0f172a" 
+                      font-family="system-ui, -apple-system, sans-serif" font-size="${fontSize}" font-weight="700" fill="#0f172a" 
                       text-anchor="middle" dominant-baseline="central">${p.w}</text>
             `;
         }
         if (canShowH) {
             dimLabelsSvg += `
                 <text x="${leftX}" y="${centerY}" 
-                      font-family="system-ui, -apple-system, sans-serif" font-size="${fontSize}" font-weight="600" fill="#0f172a" 
+                      font-family="system-ui, -apple-system, sans-serif" font-size="${fontSize}" font-weight="700" fill="#0f172a" 
                       text-anchor="middle" dominant-baseline="central"
                       transform="rotate(-90 ${leftX} ${centerY})">${p.h}</text>
             `;
@@ -10602,7 +10602,7 @@ function renderOptSvgCutMap(data) {
                 const remY = sWid - b.rem_h;
                 blockDimsSvg += `
                     <rect x="${b.x}" y="${remY}" width="${b.w}" height="${b.rem_h}" fill="#f8fafc" stroke="#94a3b8" stroke-dasharray="4 2" opacity="0.8" />
-                    <text x="${b.x + Math.min(22, b.w / 4)}" y="${remY + b.rem_h / 2}" font-family="system-ui, sans-serif" font-size="${Math.max(9, b.rem_h / 4)}" font-weight="600" fill="#64748b" text-anchor="middle" dominant-baseline="central">${b.rem_h}</text>
+                    <text x="${b.x + Math.min(45, b.w / 3)}" y="${remY + b.rem_h / 2}" font-family="system-ui, sans-serif" font-size="${Math.max(14, Math.min(42, b.rem_h * 0.55))}" font-weight="700" fill="#475569" text-anchor="middle" dominant-baseline="central">${b.rem_h}</text>
                 `;
             }
         });
