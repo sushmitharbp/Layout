@@ -626,7 +626,7 @@ def get_mrp_for_part(part_no, month_year=None, company_id=None):
     url = f"{SUPABASE_URL}/rest/v1/mrp?part_no=eq.{part_clean}"
     if month_year:
         url += f"&month_year=eq.{month_year}"
-    url += "&order=id.desc&limit=1"
+    url += "&order=month_year.desc,updated_at.desc,id.desc&limit=1"
 
     try:
         rows = _safe_supabase_get(url, company_id=company_id) if (SUPABASE_URL and SUPABASE_KEY) else []
@@ -635,7 +635,7 @@ def get_mrp_for_part(part_no, month_year=None, company_id=None):
             url_ilike = f"{SUPABASE_URL}/rest/v1/mrp?part_no=ilike.{part_clean}"
             if month_year:
                 url_ilike += f"&month_year=eq.{month_year}"
-            url_ilike += "&order=id.desc&limit=1"
+            url_ilike += "&order=month_year.desc,updated_at.desc,id.desc&limit=1"
             rows = _safe_supabase_get(url_ilike, company_id=company_id)
 
         if not rows and SUPABASE_URL and SUPABASE_KEY:
@@ -649,7 +649,7 @@ def get_mrp_for_part(part_no, month_year=None, company_id=None):
                     variants.append(re.sub(r'ITEM(\d+)$', r'ITEM0\1', clean_alnum))
 
             in_list = ",".join(variants)
-            v_url = f"{SUPABASE_URL}/rest/v1/mrp?part_no=in.({in_list})&order=id.desc&limit=5"
+            v_url = f"{SUPABASE_URL}/rest/v1/mrp?part_no=in.({in_list})&order=month_year.desc,updated_at.desc,id.desc&limit=5"
             v_rows = _safe_supabase_get(v_url, company_id=company_id)
             if v_rows:
                 rows = v_rows
@@ -738,6 +738,7 @@ def get_mrp_for_parts_batch(part_nos, month_year=None, company_id=None):
         url = f"{SUPABASE_URL}/rest/v1/mrp?part_no=in.({joined})&select=*"
         if month_year:
             url += f"&month_year=eq.{month_year}"
+        url += "&order=month_year.desc,updated_at.desc,id.desc"
 
         try:
             rows = _safe_supabase_get(url, company_id=company_id)
@@ -780,7 +781,7 @@ def create_or_update_mrp(data):
         return {"success": False, "error": "Part Number is required"}
 
     company_id = (data.get("company_id") or "PEPIPL").strip().upper()
-    month_year = (data.get("month_year") or "").strip() or datetime.now().strftime("%Y-%m")
+    month_year = _normalize_month_year(data.get("month_year"), datetime.now().strftime("%Y-%m"))
     status = (data.get("status") or "ACTIVE").strip().upper()
 
     try:
