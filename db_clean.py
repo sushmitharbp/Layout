@@ -952,7 +952,7 @@ def bulk_import_mrp(rows, company_id=None, default_month_year=None):
         m_url = f"{SUPABASE_URL}/rest/v1/mrp?month_year=eq.{m_enc}&company_id=eq.{company_id}&select=id,part_no,month_year&limit=5000"
         m_rows = _safe_supabase_get(m_url, company_id=company_id) or []
         for mr in m_rows:
-            key = (mr.get("part_no"), mr.get("month_year"))
+            key = (str(mr.get("part_no") or "").strip().upper(), str(mr.get("month_year") or "").strip())
             existing_mrp_map[key] = mr.get("id")
 
     # 4. Separate rows into updates and inserts
@@ -966,7 +966,7 @@ def bulk_import_mrp(rows, company_id=None, default_month_year=None):
     seen_in_batch = set()
 
     for item in cleaned_rows:
-        key = (item["part_no"], item["month_year"])
+        key = (str(item["part_no"]).strip().upper(), str(item["month_year"]).strip())
         if key in seen_in_batch:
             continue
         seen_in_batch.add(key)
@@ -976,6 +976,7 @@ def bulk_import_mrp(rows, company_id=None, default_month_year=None):
             to_update.append({
                 "id": existing_id,
                 "part_no": item["part_no"],
+                "month_year": item["month_year"],
                 "monthly_schedule": item["monthly_schedule"],
                 "current_stock": item["current_stock"],
                 "status": "ACTIVE",
@@ -1027,6 +1028,7 @@ def bulk_import_mrp(rows, company_id=None, default_month_year=None):
                 {
                     "id": u["id"],
                     "company_id": company_id,
+                    "month_year": u["month_year"],
                     "part_no": u["part_no"],
                     "monthly_schedule": u["monthly_schedule"],
                     "current_stock": u["current_stock"],
