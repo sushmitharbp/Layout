@@ -839,10 +839,9 @@ def create_or_update_mrp(data):
         except Exception as pe:
             return {"success": False, "error": str(pe)}
     else:
-        # Insert new MRP record
-        mrp_id = get_next_id("mrp")
+        # Insert new MRP record (retry on primary key id collision)
         insert_payload = {
-            "id": mrp_id,
+            "id": get_next_id("mrp"),
             "company_id": company_id,
             "month_year": month_year,
             "part_no": resolved_part_no,
@@ -853,6 +852,9 @@ def create_or_update_mrp(data):
             "updated_at": now_iso
         }
         ok, err, saved = _safe_supabase_post(f"{SUPABASE_URL}/rest/v1/mrp", insert_payload, timeout=10)
+        if not ok and err and ("23505" in err or "duplicate key" in err.lower() or "already exists" in err.lower()):
+            insert_payload["id"] = get_next_id("mrp")
+            ok, err, saved = _safe_supabase_post(f"{SUPABASE_URL}/rest/v1/mrp", insert_payload, timeout=10)
         if ok:
             return {
                 "success": True,
@@ -1008,13 +1010,20 @@ def bulk_import_mrp(rows, company_id=None, default_month_year=None):
         except Exception as e:
             skipped.append(f"Update error for '{upd['part_no']}': {str(e)}")
 
-    # 6. Execute Inserts in chunks of 50
+    # 6. Execute Inserts in chunks of 50 (with automatic ID refresh on primary key collision)
     batch_size = 50
     post_url = f"{SUPABASE_URL}/rest/v1/mrp"
     for i in range(0, len(to_insert), batch_size):
         chunk = to_insert[i:i + batch_size]
         try:
             res = requests.post(post_url, headers=headers, json=chunk, timeout=12)
+            if res.status_code not in (200, 201) and ("23505" in res.text or "duplicate key" in res.text.lower() or "already exists" in res.text.lower()):
+                fresh_id = get_next_id("mrp")
+                for row_obj in chunk:
+                    row_obj["id"] = fresh_id
+                    fresh_id += 1
+                res = requests.post(post_url, headers=headers, json=chunk, timeout=12)
+
             if res.status_code in (200, 201):
                 created_count += len(chunk)
             else:
@@ -1022,10 +1031,13 @@ def bulk_import_mrp(rows, company_id=None, default_month_year=None):
                 for single in chunk:
                     try:
                         s_res = requests.post(post_url, headers=headers, json=[single], timeout=6)
+                        if s_res.status_code not in (200, 201) and ("23505" in s_res.text or "duplicate key" in s_res.text.lower() or "already exists" in s_res.text.lower()):
+                            single["id"] = get_next_id("mrp")
+                            s_res = requests.post(post_url, headers=headers, json=[single], timeout=6)
                         if s_res.status_code in (200, 201):
                             created_count += 1
                         else:
-                            skipped.append(f"Part '{single['part_no']}' not registered in parts master: skipped")
+                            skipped.append(f"Part '{single['part_no']}' failed: {s_res.text[:160]}")
                     except Exception as se:
                         skipped.append(f"Insert error for '{single['part_no']}': {str(se)}")
         except Exception as e:
@@ -1082,16 +1094,21 @@ def get_mos_for_part(part_no, limit=10, branch=None, company_id=None):
 def get_next_id(table_name):
     """
     Computes next numeric ID for tables with sequence permission restrictions.
+    Retries on transient failures so we don't fall back to 1 when rows already exist.
     """
     if not SUPABASE_URL or not SUPABASE_KEY:
         return 1
     url = f"{SUPABASE_URL}/rest/v1/{table_name}?select=id&order=id.desc&limit=1"
-    try:
-        res = requests.get(url, headers=_get_headers(), timeout=5)
-        if res.status_code == 200 and res.json():
-            return int(res.json()[0]["id"]) + 1
-    except Exception:
-        pass
+    for _ in range(3):
+        try:
+            res = requests.get(url, headers=_get_headers(), timeout=10)
+            if res.status_code == 200:
+                rows = res.json()
+                if rows:
+                    return int(rows[0]["id"]) + 1
+                return 1
+        except Exception:
+            pass
     return 1
 
 def generate_next_mo_number():
