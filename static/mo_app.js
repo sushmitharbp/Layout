@@ -13995,10 +13995,10 @@ function applyFgRygFiltersAndRender() {
     const kpiToc = document.getElementById("fgRygKpiTotalToc");
     const kpiPct = document.getElementById("fgRygCapacityPct");
     const kpiBar = document.getElementById("fgRygCapacityBar");
-    if (kpiStock) kpiStock.textContent = `${Number(totalStock).toLocaleString("en-IN", { maximumFractionDigits: 1 })} Nos`;
+    if (kpiStock) kpiStock.textContent = `${Number(totalPipeline).toLocaleString("en-IN", { maximumFractionDigits: 1 })} Nos`;
     if (kpiToc) kpiToc.textContent = Number(totalToc).toLocaleString("en-IN", { maximumFractionDigits: 1 });
-    if (kpiPct) kpiPct.textContent = `${avgRatio}%`;
-    if (kpiBar) kpiBar.style.width = `${Math.min(parseFloat(avgRatio) || 0, 100)}%`;
+    if (kpiPct) kpiPct.textContent = `${afterRatio}%`;
+    if (kpiBar) kpiBar.style.width = `${Math.min(parseFloat(afterRatio) || 0, 100)}%`;
 
     renderFgRygTable(filtered, {
         totalToc, totalFg, totalGodown, totalStock,
@@ -14043,7 +14043,7 @@ function renderFgRygTable(items, summary) {
     if (!items || items.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="16" style="text-align: center; padding: 32px; color: #94a3b8;">
+                <td colspan="15" style="text-align: center; padding: 32px; color: #94a3b8;">
                     <i class="fa-solid fa-folder-open" style="font-size: 1.5rem; margin-bottom: 6px; display: block;"></i>
                     No FG parts found matching "${escapeHtml(currentFgRygSearch || currentFgRygFilter)}".
                 </td>
@@ -14053,9 +14053,9 @@ function renderFgRygTable(items, summary) {
         const fmt = (n) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 1 });
         let rowsHtml = "";
         items.forEach((row, idx) => {
-            const st = (row.status || "BLACK").toUpperCase();
-            const afterSt = (row.after_status || st).toUpperCase();
-            const badgeStyle = _fgRygBadgeStyle(st);
+            const beforeSt = (row.before_status || "BLACK").toUpperCase();
+            const afterSt = (row.status || "BLACK").toUpperCase();
+            const badgeStyle = _fgRygBadgeStyle(beforeSt);
             const afterBadgeStyle = _fgRygBadgeStyle(afterSt);
 
             const wFg = Number(row.waiting_fg_qty || 0);
@@ -14075,7 +14075,7 @@ function renderFgRygTable(items, summary) {
                     <td style="padding: 7px 8px; text-align: right; font-weight: 700; color: #0284c7;">${fmt(row.fg_qty)}</td>
                     <td style="padding: 7px 8px; text-align: right; font-weight: 700; color: #0369a1;">${fmt(row.godown_qty)}</td>
                     <td style="padding: 7px 8px; text-align: center;">
-                        <span style="display: inline-block; min-width: 68px; padding: 3px 8px; border-radius: 4px; font-size: 0.72rem; font-weight: 800; ${badgeStyle}">${escapeHtml(st)}</span>
+                        <span style="display: inline-block; min-width: 68px; padding: 3px 8px; border-radius: 4px; font-size: 0.72rem; font-weight: 800; ${badgeStyle}">${escapeHtml(beforeSt)}</span>
                     </td>
                     <td style="padding: 7px 8px; text-align: right; color: ${wFg > 0 ? "#0f172a" : "#94a3b8"}; font-weight: ${wFg > 0 ? "600" : "400"};">${fmt(wFg)}</td>
                     <td style="padding: 7px 8px; text-align: right; color: ${uQc > 0 ? "#0f172a" : "#94a3b8"};">${fmt(uQc)}</td>
@@ -14087,7 +14087,6 @@ function renderFgRygTable(items, summary) {
                     </td>
                     <td style="padding: 7px 8px; text-align: right; color: ${rwQ > 0 ? "#d97706" : "#94a3b8"}; font-weight: ${rwQ > 0 ? "700" : "400"};">${fmt(rwQ)}</td>
                     <td style="padding: 7px 8px; text-align: right; color: ${rjQ > 0 ? "#dc2626" : "#94a3b8"}; font-weight: ${rjQ > 0 ? "700" : "400"};">${fmt(rjQ)}</td>
-                    <td style="padding: 7px 8px; text-align: center; color: #475569; font-size: 0.75rem; font-weight: 600;">${escapeHtml(row.source_of_supply || "Inhouse")}</td>
                 </tr>
             `;
         });
@@ -14120,16 +14119,16 @@ function exportFgRygCsv() {
     const headers = [
         "S.NO", "Item Code", "Item Desc", "TOC Stock", "FG", "Godown", "Colour Code",
         "Waiting for FG entry", "Under QC", "PC", "Waiting for PC entry", "Total", "After Colour Code",
-        "Rework", "Rejection", "Source of Supply"
+        "Rework", "Rejection"
     ];
     const lines = [headers.join(",")];
     items.forEach(r => {
         const vals = [
             r.sl_no ?? "", r.part_no || "", r.description || "", r.toc_qty ?? 0,
-            r.fg_qty ?? 0, r.godown_qty ?? 0, r.status || "",
+            r.fg_qty ?? 0, r.godown_qty ?? 0, r.before_status || "",
             r.waiting_fg_qty ?? 0, r.under_qc_qty ?? 0, r.pc_qty ?? 0, r.waiting_pc_qty ?? 0,
-            r.pipeline_total ?? 0, r.after_status || "",
-            r.rework_qty ?? 0, r.rejection_qty ?? 0, r.source_of_supply || "Inhouse"
+            r.pipeline_total ?? 0, r.status || "",
+            r.rework_qty ?? 0, r.rejection_qty ?? 0
         ].map(v => `"${String(v).replace(/"/g, '""')}"`);
         lines.push(vals.join(","));
     });
@@ -14159,23 +14158,22 @@ function exportFgRygPdf() {
         <td style="text-align:right;">${Number(r.toc_qty || 0).toLocaleString("en-IN")}</td>
         <td style="text-align:right;">${Number(r.fg_qty || 0).toLocaleString("en-IN")}</td>
         <td style="text-align:right;">${Number(r.godown_qty || 0).toLocaleString("en-IN")}</td>
-        <td style="text-align:center;font-weight:700;">${escapeHtml(r.status || "")}</td>
+        <td style="text-align:center;font-weight:700;">${escapeHtml(r.before_status || "")}</td>
         <td style="text-align:right;">${Number(r.waiting_fg_qty || 0).toLocaleString("en-IN")}</td>
         <td style="text-align:right;">${Number(r.under_qc_qty || 0).toLocaleString("en-IN")}</td>
         <td style="text-align:right;">${Number(r.pc_qty || 0).toLocaleString("en-IN")}</td>
         <td style="text-align:right;">${Number(r.waiting_pc_qty || 0).toLocaleString("en-IN")}</td>
         <td style="text-align:right;font-weight:700;">${Number(r.pipeline_total || 0).toLocaleString("en-IN")}</td>
-        <td style="text-align:center;font-weight:700;">${escapeHtml(r.after_status || "")}</td>
+        <td style="text-align:center;font-weight:700;">${escapeHtml(r.status || "")}</td>
         <td style="text-align:right;">${Number(r.rework_qty || 0).toLocaleString("en-IN")}</td>
         <td style="text-align:right;">${Number(r.rejection_qty || 0).toLocaleString("en-IN")}</td>
-        <td style="text-align:center;">${escapeHtml(r.source_of_supply || "Inhouse")}</td>
     </tr>`).join("");
     w.document.write(`<!DOCTYPE html><html><head><title>Inhouse FG RYG Report</title>
         <style>body{font-family:Arial,sans-serif;padding:16px;color:#0f172a;}h2{margin:0 0 6px 0;}p{margin:0 0 12px 0;color:#475569;font-size:11px;}table{width:100%;border-collapse:collapse;font-size:9.5px;}th,td{border:1px solid #cbd5e1;padding:4px 5px;}th{background:#f1f5f9;}</style>
         </head><body>
         <h2>Inhouse FG Reorder Level &amp; Dynamic RYG Report</h2>
         <p>Generated on ${new Date().toLocaleString()} &bull; Filter: ${escapeHtml(currentFgRygFilter)} &bull; Parts: ${items.length}</p>
-        <table><thead><tr><th>S.NO</th><th>Item Code</th><th>Item Desc</th><th>TOC Stock</th><th>FG</th><th>Godown</th><th>Colour Code</th><th>Waiting FG</th><th>Under QC</th><th>PC</th><th>Waiting PC</th><th>Total</th><th>After Colour</th><th>Rework</th><th>Rejection</th><th>Source</th></tr></thead>
+        <table><thead><tr><th>S.NO</th><th>Item Code</th><th>Item Desc</th><th>TOC Stock</th><th>FG</th><th>Godown</th><th>Colour Code</th><th>Waiting FG</th><th>Under QC</th><th>PC</th><th>Waiting PC</th><th>Total</th><th>After Colour</th><th>Rework</th><th>Rejection</th></tr></thead>
         <tbody>${rowsHtml}</tbody></table></body></html>`);
     w.document.close();
     setTimeout(() => { try { w.focus(); w.print(); } catch (_) {} }, 250);

@@ -227,7 +227,11 @@ class FgReorderService:
 
         from tara_erp_client import tara_erp_client
         from concurrent.futures import ThreadPoolExecutor
-        headers = tara_erp_client._get_headers()
+        try:
+            headers = tara_erp_client._get_headers()
+        except Exception:
+            time.sleep(0.5)
+            headers = tara_erp_client._get_headers()
         queries = [
             {"item_category_desc": "FINISHED GOODS", "branch_code": "PEPIPL", "onhand_stock": {"$gt": 0}},
             {"item_category_desc": "FG CHILD STOCK", "branch_code": "PEPIPL", "onhand_stock": {"$gt": 0}},
@@ -357,11 +361,12 @@ class FgReorderService:
             rejection_qty = round(rejection_map.get(nk, 0.0), 2)
             toc_qty = float(n.get("toc_qty") or 0.0)
 
-            eval_res = calculate_fg_ryg_status(fg_stock, toc_qty)
-            after_eval = calculate_fg_ryg_status(pipeline_total, toc_qty)
+            # Compare Total (FG + Godown + Waiting for FG entry + Under QC + PC + Waiting for PC entry) against TOC Stock
+            before_eval = calculate_fg_ryg_status(fg_stock, toc_qty)
+            eval_res = calculate_fg_ryg_status(pipeline_total, toc_qty)
 
             counts[eval_res["status"]] = counts.get(eval_res["status"], 0) + 1
-            after_counts[after_eval["status"]] = after_counts.get(after_eval["status"], 0) + 1
+            after_counts[before_eval["status"]] = after_counts.get(before_eval["status"], 0) + 1
             total_fg_only += fg_qty
             total_godown += godown_qty
             total_fg_stock += fg_stock
@@ -374,7 +379,7 @@ class FgReorderService:
             total_rework += rework_qty
             total_rejection += rejection_qty
 
-            shortfall = round(max(0.0, toc_qty - fg_stock), 2)
+            shortfall = round(max(0.0, toc_qty - pipeline_total), 2)
 
             if st_filter != "ALL" and eval_res["status"] != st_filter:
                 continue
@@ -388,18 +393,16 @@ class FgReorderService:
                 "part_no": p_no,
                 "description": n.get("description", ""),
                 "group": n.get("group", "Inhouse"),
-                "source_of_supply": "Inhouse",
                 "toc_qty": _fmt_num(toc_qty),
                 "fg_qty": _fmt_num(fg_qty),
                 "godown_qty": _fmt_num(godown_qty),
                 "fg_stock": _fmt_num(fg_stock),
+                "before_status": before_eval["status"],
                 "waiting_fg_qty": _fmt_num(waiting_fg_qty),
                 "under_qc_qty": _fmt_num(under_qc_qty),
                 "pc_qty": _fmt_num(pc_qty),
                 "waiting_pc_qty": _fmt_num(waiting_pc_qty),
                 "pipeline_total": _fmt_num(pipeline_total),
-                "after_status": after_eval["status"],
-                "after_ratio_pct": after_eval["ratio_pct"],
                 "rework_qty": _fmt_num(rework_qty),
                 "rejection_qty": _fmt_num(rejection_qty),
                 "shortfall_qty": _fmt_num(shortfall),
@@ -412,7 +415,7 @@ class FgReorderService:
                 "action_note": eval_res["action_note"]
             })
 
-        overall_pct = round((total_fg_stock / total_toc_qty) * 100.0, 1) if total_toc_qty > 0 else 0.0
+        overall_pct = round((total_pipeline / total_toc_qty) * 100.0, 1) if total_toc_qty > 0 else 0.0
         return {
             "success": True,
             "group": "INHOUSE",
