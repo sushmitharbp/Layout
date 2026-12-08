@@ -8721,7 +8721,7 @@ async function generateOptiCutterLayoutFile(filename = "OptiCutter_Layout_Plan.p
             const origW = (viewBox && viewBox.width > 0) ? viewBox.width : (parseFloat(svg.getAttribute("width")) || 1200);
             const origH = (viewBox && viewBox.height > 0) ? viewBox.height : (parseFloat(svg.getAttribute("height")) || 800);
 
-            const targetW = 1600;
+            const targetW = 2200;
             const targetH = Math.max(300, Math.round((origH / origW) * targetW));
 
             img.onload = () => {
@@ -10528,23 +10528,28 @@ function renderOptSvgCutMap(data) {
         const canShowW = p.w >= 18 && p.h >= 10;
         const canShowH = p.w >= 12 && p.h >= 18;
 
-        const fontSize = Math.max(14, Math.min(48, Math.min(p.w, p.h) * 0.22));
-        const topY = p.y + Math.min(fontSize * 0.85, p.h * 0.24);
-        const leftX = p.x + Math.min(fontSize * 0.85, p.w * 0.22);
+        const wFontSize = Math.max(18, Math.min(60, p.w * 0.28, p.h * 0.45));
+        const hFontSize = Math.max(18, Math.min(60, p.h * 0.28, p.w * 0.42));
+        const topY = p.y + Math.min(wFontSize * 0.82, p.h * 0.26);
+        const leftX = p.x + Math.min(hFontSize * 0.82, p.w * 0.22);
         const centerY = p.y + p.h / 2;
+        const wHalo = Math.max(2, wFontSize * 0.14);
+        const hHalo = Math.max(2, hFontSize * 0.14);
 
         let dimLabelsSvg = "";
         if (canShowW) {
             dimLabelsSvg += `
                 <text x="${p.x + p.w / 2}" y="${topY}" 
-                      font-family="system-ui, -apple-system, sans-serif" font-size="${fontSize}" font-weight="700" fill="#0f172a" 
+                      font-family="system-ui, -apple-system, sans-serif" font-size="${wFontSize}" font-weight="800" fill="#000000" 
+                      paint-order="stroke" stroke="#ffffff" stroke-width="${wHalo}" stroke-linejoin="round"
                       text-anchor="middle" dominant-baseline="central">${p.w}</text>
             `;
         }
         if (canShowH) {
             dimLabelsSvg += `
                 <text x="${leftX}" y="${centerY}" 
-                      font-family="system-ui, -apple-system, sans-serif" font-size="${fontSize}" font-weight="700" fill="#0f172a" 
+                      font-family="system-ui, -apple-system, sans-serif" font-size="${hFontSize}" font-weight="800" fill="#000000" 
+                      paint-order="stroke" stroke="#ffffff" stroke-width="${hHalo}" stroke-linejoin="round"
                       text-anchor="middle" dominant-baseline="central"
                       transform="rotate(-90 ${leftX} ${centerY})">${p.h}</text>
             `;
@@ -10602,7 +10607,7 @@ function renderOptSvgCutMap(data) {
                 const remY = sWid - b.rem_h;
                 blockDimsSvg += `
                     <rect x="${b.x}" y="${remY}" width="${b.w}" height="${b.rem_h}" fill="#f8fafc" stroke="#94a3b8" stroke-dasharray="4 2" opacity="0.8" />
-                    <text x="${b.x + Math.min(45, b.w / 3)}" y="${remY + b.rem_h / 2}" font-family="system-ui, sans-serif" font-size="${Math.max(14, Math.min(42, b.rem_h * 0.55))}" font-weight="700" fill="#475569" text-anchor="middle" dominant-baseline="central">${b.rem_h}</text>
+                    <text x="${b.x + Math.min(55, b.w / 3)}" y="${remY + b.rem_h / 2}" font-family="system-ui, sans-serif" font-size="${Math.max(22, Math.min(54, b.rem_h * 0.55))}" font-weight="800" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="3" text-anchor="middle" dominant-baseline="central">${b.rem_h}</text>
                 `;
             }
         });
@@ -13439,11 +13444,21 @@ async function printMoOrder(moOverride = null) {
     // Build Parts Stats Cards (replacing the attached-doc placeholder)
     const planSummary = intelData?.planning_summary || {};
     const intelParts = Array.isArray(planSummary.parts) && planSummary.parts.length > 0 ? planSummary.parts : null;
-    const rmOnhand = intelData?.rm_stock?.onhand_stock ?? mo.rm_onhand ?? "-";
+    const rawRmOnhand = intelData?.rm_stock?.onhand_stock ?? planSummary?.rm_onhand_sheets ?? intelData?.rm_onhand_sheets ?? mo.rm_onhand;
+    const rmOnhandText = (rawRmOnhand !== null && rawRmOnhand !== undefined && String(rawRmOnhand).trim() !== "")
+        ? `${Number(rawRmOnhand).toLocaleString("en-IN")} Sheets`
+        : "- Sheets";
 
     let statsCardsHtml = "";
     if (intelParts && intelParts.length > 1) {
         statsCardsHtml = `
+            <div class="stat-card sc-blue" style="margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                    <div class="sc-lbl">RM Sheets (On Hand)</div>
+                    <div class="sc-sub">${escapeHtml(mo.rm_erp || mo.rm_code || "-")}</div>
+                </div>
+                <div class="sc-val" style="margin: 0;">${escapeHtml(rmOnhandText)}</div>
+            </div>
             <div class="stats-multi-grid">
                 ${intelParts.map(ip => {
                     const qtyToProd = Number(ip.base_qty_to_produce ?? ip.qty_to_produce ?? 0);
@@ -13474,8 +13489,8 @@ async function printMoOrder(moOverride = null) {
             <div class="stats-grid-4">
                 <div class="stat-card sc-blue">
                     <div class="sc-lbl">RM Sheets (On Hand)</div>
-                    <div class="sc-val">${escapeHtml(String(rmOnhand))} Sheets</div>
-                    <div class="sc-sub">${escapeHtml(mo.rm_erp || "-")}</div>
+                    <div class="sc-val">${escapeHtml(rmOnhandText)}</div>
+                    <div class="sc-sub">${escapeHtml(mo.rm_erp || mo.rm_code || "-")}</div>
                 </div>
                 <div class="stat-card sc-amber">
                     <div class="sc-lbl">Qty to Produce</div>
