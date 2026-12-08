@@ -868,6 +868,14 @@ def create_or_update_mrp(data):
             }
         return {"success": False, "error": err or "Failed to insert MRP schedule"}
 
+def _normalize_month_year(raw_m, fallback=None):
+    val = str(raw_m or fallback or "").strip()
+    m = re.match(r'^(\d{4})[-_/](\d{1,2})$', val)
+    if m:
+        return f"{m.group(1)}-{int(m.group(2)):02d}"
+    return val or (fallback or datetime.now().strftime("%Y-%m"))
+
+
 def bulk_import_mrp(rows, company_id=None, default_month_year=None):
     """
     Bulk inserts or updates MRP schedule records from CSV rows for the authenticated company.
@@ -877,7 +885,7 @@ def bulk_import_mrp(rows, company_id=None, default_month_year=None):
         return {"success": False, "error": "Database not configured"}
 
     company_id = (company_id or "PEPIPL").strip().upper()
-    default_month_year = (default_month_year or "").strip() or datetime.now().strftime("%Y-%m")
+    default_month_year = _normalize_month_year(default_month_year, datetime.now().strftime("%Y-%m"))
 
     if not rows:
         return {"success": False, "error": "No data rows provided in CSV"}
@@ -911,7 +919,7 @@ def bulk_import_mrp(rows, company_id=None, default_month_year=None):
 
         raw_sched = r.get("monthly_schedule") or r.get("schedule") or r.get("monthly target") or r.get("monthly_target") or r.get("target") or r.get("mrp_qty") or r.get("qty") or r.get("demand") or 0
         raw_stock = r.get("current_stock") or r.get("stock") or r.get("in_house_stock") or r.get("in house stock") or r.get("on_hand") or r.get("inventory") or 0
-        m_year = str(r.get("month_year") or r.get("month-year") or r.get("month") or default_month_year).strip() or default_month_year
+        m_year = _normalize_month_year(r.get("month_year") or r.get("month-year") or r.get("month"), default_month_year)
 
         try:
             monthly_schedule = int(float(str(raw_sched).replace(",", "").strip() or 0))
