@@ -14042,7 +14042,7 @@ function renderFgRygTable(items, summary) {
             const rwQ = Number(row.rework_qty || 0);
             const rjQ = Number(row.rejection_qty || 0);
             const rateVal = Number(row.rate || 0);
-            const valAmt = Number(row.value != null ? row.value : (tot * rateVal));
+            const valAmt = Number(row.value != null ? row.value : (rjQ * rateVal));
 
             const seg = (val, label) => val > 0
                 ? `<span title="${label}" style="font-weight:700;color:#0284c7;">${val}</span>`
@@ -14105,7 +14105,7 @@ function exportFgRygCsv() {
     items.forEach(r => {
         const brk = `${r.fg_qty ?? 0}+${r.godown_qty ?? 0}+${r.waiting_fg_qty ?? 0}+${r.under_qc_qty ?? 0}+${r.pc_qty ?? 0}+${r.waiting_pc_qty ?? 0}`;
         const rate = Number(r.rate || 0);
-        const val = r.value != null ? r.value : Number(((r.pipeline_total || 0) * rate).toFixed(2));
+        const val = r.value != null ? r.value : Number(((r.rejection_qty || 0) * rate).toFixed(2));
         const vals = [
             r.sl_no ?? "", r.part_no || "", r.description || "", r.toc_qty ?? 0,
             brk, r.pipeline_total ?? 0, r.status || "",
@@ -14135,7 +14135,9 @@ function exportFgRygPdf() {
     const rowsHtml = items.map(r => {
         const brk = `${r.fg_qty ?? 0} + ${r.godown_qty ?? 0} + ${r.waiting_fg_qty ?? 0} + ${r.under_qc_qty ?? 0} + ${r.pc_qty ?? 0} + ${r.waiting_pc_qty ?? 0}`;
         const rate = Number(r.rate || 0);
-        const val = Number(r.value != null ? r.value : ((r.pipeline_total || 0) * rate));
+        const val = Number(r.value != null ? r.value : ((r.rejection_qty || 0) * rate));
+        const st = (r.status || "BLACK").toUpperCase();
+        const badgeStyle = _fgRygBadgeStyle(st);
         return `<tr>
         <td style="text-align:center;">${r.sl_no ?? ""}</td>
         <td style="font-weight:700;">${escapeHtml(r.part_no || "")}</td>
@@ -14143,7 +14145,7 @@ function exportFgRygPdf() {
         <td style="text-align:right;">${Number(r.toc_qty || 0).toLocaleString("en-IN")}</td>
         <td style="text-align:center;font-family:monospace;">${brk}</td>
         <td style="text-align:right;font-weight:700;">${Number(r.pipeline_total || 0).toLocaleString("en-IN")}</td>
-        <td style="text-align:center;font-weight:700;">${escapeHtml(r.status || "")}</td>
+        <td style="text-align:center;font-weight:800;${badgeStyle}">${escapeHtml(st)}</td>
         <td style="text-align:right;">${Number(r.rework_qty || 0).toLocaleString("en-IN")}</td>
         <td style="text-align:right;">${Number(r.rejection_qty || 0).toLocaleString("en-IN")}</td>
         <td style="text-align:right;">${rate.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
@@ -14151,7 +14153,7 @@ function exportFgRygPdf() {
     </tr>`;
     }).join("");
     w.document.write(`<!DOCTYPE html><html><head><title>Inhouse FG RYG Report</title>
-        <style>body{font-family:Arial,sans-serif;padding:16px;color:#0f172a;}h2{margin:0 0 6px 0;}p{margin:0 0 12px 0;color:#475569;font-size:11px;}table{width:100%;border-collapse:collapse;font-size:9.5px;}th,td{border:1px solid #cbd5e1;padding:4px 5px;}th{background:#f1f5f9;}</style>
+        <style>*{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important;}body{font-family:Arial,sans-serif;padding:16px;color:#0f172a;}h2{margin:0 0 6px 0;}p{margin:0 0 12px 0;color:#475569;font-size:11px;}table{width:100%;border-collapse:collapse;font-size:9.5px;}th,td{border:1px solid #cbd5e1;padding:4px 5px;}th{background:#f1f5f9;}</style>
         </head><body>
         <h2>Inhouse FG Reorder Level &amp; Dynamic RYG Report</h2>
         <p>Generated on ${new Date().toLocaleString()} &bull; Filter: ${escapeHtml(currentFgRygFilter)} &bull; Parts: ${items.length}</p>

@@ -362,7 +362,7 @@ class FgReorderService:
             rejection_qty = round(rejection_map.get(nk, 0.0), 2)
             toc_qty = float(n.get("toc_qty") or 0.0)
             rate = float(n.get("rate") or 0.0)
-            value = round(pipeline_total * rate, 2)
+            value = round(rejection_qty * rate, 2)
 
             # Compare Total (FG + Godown + Waiting for FG entry + Under QC + PC + Waiting for PC entry) against TOC Stock
             before_eval = calculate_fg_ryg_status(fg_stock, toc_qty)
