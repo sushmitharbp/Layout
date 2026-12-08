@@ -13961,6 +13961,7 @@ function applyFgRygFiltersAndRender() {
     let totalPipeline = 0;
     let totalRework = 0;
     let totalRejection = 0;
+    let totalValue = 0;
     filtered.forEach(it => {
         totalToc += parseFloat(it.toc_qty || 0);
         totalFg += parseFloat(it.fg_qty || 0);
@@ -13973,6 +13974,7 @@ function applyFgRygFiltersAndRender() {
         totalPipeline += parseFloat(it.pipeline_total || 0);
         totalRework += parseFloat(it.rework_qty || 0);
         totalRejection += parseFloat(it.rejection_qty || 0);
+        totalValue += parseFloat(it.value || 0);
     });
     const avgRatio = totalToc > 0 ? ((totalStock / totalToc) * 100).toFixed(1) : "0.0";
     const afterRatio = totalToc > 0 ? ((totalPipeline / totalToc) * 100).toFixed(1) : "0.0";
@@ -14003,37 +14005,9 @@ function applyFgRygFiltersAndRender() {
     renderFgRygTable(filtered, {
         totalToc, totalFg, totalGodown, totalStock,
         totalWaitingFg, totalUnderQc, totalPc, totalWaitingPc,
-        totalPipeline, totalRework, totalRejection,
+        totalPipeline, totalRework, totalRejection, totalValue,
         avgRatio, afterRatio, isFiltered
     });
-    renderFgRygSummaryTable(currentFgRygData.summary || {});
-}
-
-function renderFgRygSummaryTable(sum) {
-    const tbody = document.getElementById("fgRygSummaryTableBody");
-    if (!tbody) return;
-    const grand = Number(sum.grand_total || 0);
-    const rows = [
-        { label: "BLACK", cnt: sum.BLACK ?? 0, bg: "#000000", fg: "#ffffff" },
-        { label: "RED", cnt: sum.RED ?? 0, bg: "#ff0000", fg: "#ffffff" },
-        { label: "YELLOW", cnt: sum.YELLOW ?? 0, bg: "#ffff00", fg: "#000000" },
-        { label: "GREEN", cnt: sum.GREEN ?? 0, bg: "#86efac", fg: "#065f46" },
-        { label: "WHITE", cnt: sum.WHITE ?? 0, bg: "#ffffff", fg: "#0f172a" },
-    ];
-    let html = rows.map(r => {
-        const pct = grand > 0 ? ((r.cnt / grand) * 100).toFixed(1) : "0.0";
-        return `<tr style="border-bottom: 1px solid #e2e8f0; cursor: pointer;" onclick="filterFgRygByStatus('${r.label}')">
-            <td style="padding: 6px 12px; font-weight: 800; background: ${r.bg}; color: ${r.fg}; border-right: 1px solid #e2e8f0;">${r.label}</td>
-            <td style="padding: 6px 12px; text-align: center; font-weight: 700; color: #0f172a;">${r.cnt}</td>
-            <td style="padding: 6px 12px; text-align: center; color: #64748b;">${pct}%</td>
-        </tr>`;
-    }).join("");
-    html += `<tr style="background: #f1f5f9; font-weight: 800;">
-        <td style="padding: 7px 12px; color: #0f172a;">Grand Total</td>
-        <td style="padding: 7px 12px; text-align: center; color: #0f172a;">${grand}</td>
-        <td style="padding: 7px 12px; text-align: center; color: #0f172a;">100%</td>
-    </tr>`;
-    tbody.innerHTML = html;
 }
 
 function renderFgRygTable(items, summary) {
@@ -14043,7 +14017,7 @@ function renderFgRygTable(items, summary) {
     if (!items || items.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="9" style="text-align: center; padding: 32px; color: #94a3b8;">
+                <td colspan="11" style="text-align: center; padding: 32px; color: #94a3b8;">
                     <i class="fa-solid fa-folder-open" style="font-size: 1.5rem; margin-bottom: 6px; display: block;"></i>
                     No FG parts found matching "${escapeHtml(currentFgRygSearch || currentFgRygFilter)}".
                 </td>
@@ -14051,6 +14025,7 @@ function renderFgRygTable(items, summary) {
         `;
     } else {
         const fmt = (n) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 1 });
+        const fmtCur = (n) => Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         const fmtRaw = (n) => Number(n || 0);
         let rowsHtml = "";
         items.forEach((row, idx) => {
@@ -14066,6 +14041,8 @@ function renderFgRygTable(items, summary) {
             const tot = Number(row.pipeline_total || 0);
             const rwQ = Number(row.rework_qty || 0);
             const rjQ = Number(row.rejection_qty || 0);
+            const rateVal = Number(row.rate || 0);
+            const valAmt = Number(row.value != null ? row.value : (tot * rateVal));
 
             const seg = (val, label) => val > 0
                 ? `<span title="${label}" style="font-weight:700;color:#0284c7;">${val}</span>`
@@ -14092,6 +14069,8 @@ function renderFgRygTable(items, summary) {
                     </td>
                     <td style="padding: 8px 10px; text-align: right; color: ${rwQ > 0 ? "#d97706" : "#94a3b8"}; font-weight: ${rwQ > 0 ? "700" : "400"};">${fmt(rwQ)}</td>
                     <td style="padding: 8px 10px; text-align: right; color: ${rjQ > 0 ? "#dc2626" : "#94a3b8"}; font-weight: ${rjQ > 0 ? "700" : "400"};">${fmt(rjQ)}</td>
+                    <td style="padding: 8px 10px; text-align: right; color: #475569; font-weight: 600;">&#8377;${fmtCur(rateVal)}</td>
+                    <td style="padding: 8px 10px; text-align: right; color: #065f46; font-weight: 700;">&#8377;${fmtCur(valAmt)}</td>
                 </tr>
             `;
         });
@@ -14100,6 +14079,7 @@ function renderFgRygTable(items, summary) {
 
     const setFoot = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
     const fmtF = (n) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 1 });
+    const fmtFCur = (n) => "₹" + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     setFoot("fgRygFooterTotalLabel", summary.isFiltered ? `Filtered Total (${items.length} Parts)` : `Total (${items.length} Parts)`);
     setFoot("fgRygFooterTotalToc", fmtF(summary.totalToc));
     setFoot("fgRygFooterBreakdown", `${fmtF(summary.totalFg)} + ${fmtF(summary.totalGodown)} + ${fmtF(summary.totalWaitingFg)} + ${fmtF(summary.totalUnderQc)} + ${fmtF(summary.totalPc)} + ${fmtF(summary.totalWaitingPc)}`);
@@ -14107,6 +14087,7 @@ function renderFgRygTable(items, summary) {
     setFoot("fgRygFooterAfterRatio", `${summary.afterRatio || "0.0"}%`);
     setFoot("fgRygFooterTotalRework", fmtF(summary.totalRework));
     setFoot("fgRygFooterTotalRejection", fmtF(summary.totalRejection));
+    setFoot("fgRygFooterTotalValue", fmtFCur(summary.totalValue));
 }
 
 function exportFgRygCsv() {
@@ -14118,15 +14099,17 @@ function exportFgRygCsv() {
     const headers = [
         "S.NO", "Item Code", "Item Desc", "TOC Stock",
         "Stock Breakdown (FG+Godown+WaitFG+QC+PC+WaitPC)", "Total", "Colour Code",
-        "Rework", "Rejection"
+        "Rework", "Rejection", "Rate", "Value"
     ];
     const lines = [headers.join(",")];
     items.forEach(r => {
         const brk = `${r.fg_qty ?? 0}+${r.godown_qty ?? 0}+${r.waiting_fg_qty ?? 0}+${r.under_qc_qty ?? 0}+${r.pc_qty ?? 0}+${r.waiting_pc_qty ?? 0}`;
+        const rate = Number(r.rate || 0);
+        const val = r.value != null ? r.value : Number(((r.pipeline_total || 0) * rate).toFixed(2));
         const vals = [
             r.sl_no ?? "", r.part_no || "", r.description || "", r.toc_qty ?? 0,
             brk, r.pipeline_total ?? 0, r.status || "",
-            r.rework_qty ?? 0, r.rejection_qty ?? 0
+            r.rework_qty ?? 0, r.rejection_qty ?? 0, rate, val
         ].map(v => `"${String(v).replace(/"/g, '""')}"`);
         lines.push(vals.join(","));
     });
@@ -14151,6 +14134,8 @@ function exportFgRygPdf() {
     if (!w) return;
     const rowsHtml = items.map(r => {
         const brk = `${r.fg_qty ?? 0} + ${r.godown_qty ?? 0} + ${r.waiting_fg_qty ?? 0} + ${r.under_qc_qty ?? 0} + ${r.pc_qty ?? 0} + ${r.waiting_pc_qty ?? 0}`;
+        const rate = Number(r.rate || 0);
+        const val = Number(r.value != null ? r.value : ((r.pipeline_total || 0) * rate));
         return `<tr>
         <td style="text-align:center;">${r.sl_no ?? ""}</td>
         <td style="font-weight:700;">${escapeHtml(r.part_no || "")}</td>
@@ -14161,14 +14146,16 @@ function exportFgRygPdf() {
         <td style="text-align:center;font-weight:700;">${escapeHtml(r.status || "")}</td>
         <td style="text-align:right;">${Number(r.rework_qty || 0).toLocaleString("en-IN")}</td>
         <td style="text-align:right;">${Number(r.rejection_qty || 0).toLocaleString("en-IN")}</td>
+        <td style="text-align:right;">${rate.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+        <td style="text-align:right;font-weight:700;">${val.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
     </tr>`;
     }).join("");
     w.document.write(`<!DOCTYPE html><html><head><title>Inhouse FG RYG Report</title>
-        <style>body{font-family:Arial,sans-serif;padding:16px;color:#0f172a;}h2{margin:0 0 6px 0;}p{margin:0 0 12px 0;color:#475569;font-size:11px;}table{width:100%;border-collapse:collapse;font-size:10px;}th,td{border:1px solid #cbd5e1;padding:5px 6px;}th{background:#f1f5f9;}</style>
+        <style>body{font-family:Arial,sans-serif;padding:16px;color:#0f172a;}h2{margin:0 0 6px 0;}p{margin:0 0 12px 0;color:#475569;font-size:11px;}table{width:100%;border-collapse:collapse;font-size:9.5px;}th,td{border:1px solid #cbd5e1;padding:4px 5px;}th{background:#f1f5f9;}</style>
         </head><body>
         <h2>Inhouse FG Reorder Level &amp; Dynamic RYG Report</h2>
         <p>Generated on ${new Date().toLocaleString()} &bull; Filter: ${escapeHtml(currentFgRygFilter)} &bull; Parts: ${items.length}</p>
-        <table><thead><tr><th>S.NO</th><th>Item Code</th><th>Item Desc</th><th>TOC Stock</th><th>FG + Godown + Wait FG + QC + PC + Wait PC</th><th>Total</th><th>Colour Code</th><th>Rework</th><th>Rejection</th></tr></thead>
+        <table><thead><tr><th>S.NO</th><th>Item Code</th><th>Item Desc</th><th>TOC Stock</th><th>FG + Godown + Wait FG + QC + PC + Wait PC</th><th>Total</th><th>Colour Code</th><th>Rework</th><th>Rejection</th><th>Rate</th><th>Value</th></tr></thead>
         <tbody>${rowsHtml}</tbody></table></body></html>`);
     w.document.close();
     setTimeout(() => { try { w.focus(); w.print(); } catch (_) {} }, 250);
