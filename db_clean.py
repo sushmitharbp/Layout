@@ -268,6 +268,81 @@ def create_part(data):
         res = requests.post(url, headers=_get_headers(), json=payload, timeout=10)
         if res.status_code not in (200, 201):
             return {"success": False, "error": f"Database insertion failed: {res.text}"}
+        created = res.json()[0] if res.json() else payload
+        return {"success": True, "part_no": part_no, "data": created}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
+def update_part(data):
+    """Updates an existing Part specification in public.parts table in Supabase."""
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        return {"success": False, "error": "Database not configured"}
+
+    part_no = (data.get("part_no") or "").strip()
+    if not part_no:
+        return {"success": False, "error": "Part Number is required"}
+
+    grade = (data.get("grade") or "HR").strip().upper()
+    part_desc = (data.get("part_desc") or "").strip()
+    try:
+        thickness = round(float(data.get("thickness") or 0.0), 2)
+        length = round(float(data.get("length") or 0.0), 2)
+        width = round(float(data.get("width") or 0.0), 2)
+    except (ValueError, TypeError):
+        return {"success": False, "error": "Thickness, Length, and Width must be valid numbers"}
+
+    if thickness <= 0 or length <= 0 or width <= 0:
+        return {"success": False, "error": "Thickness, Length, and Width must all be greater than zero"}
+
+    try:
+        weight = float(data.get("weight") or 0.0)
+    except (ValueError, TypeError):
+        weight = 0.0
+    if weight <= 0:
+        weight = round((thickness * length * width * 7.85) / 1000000.0, 3)
+
+    try:
+        offtake = max(1, int(float(data.get("offtake") or 1)))
+    except (ValueError, TypeError):
+        offtake = 1
+    try:
+        strip_qty = max(1, int(float(data.get("strip_per_blank_qty") or 1)))
+    except (ValueError, TypeError):
+        strip_qty = 1
+
+    standard_rm = (data.get("standard_rm") or "").strip() or None
+    if standard_rm:
+        if not get_rm(standard_rm):
+            standard_rm = None
+
+    patch_payload = {
+        "part_desc": part_desc,
+        "grade": grade,
+        "thickness": thickness,
+        "length": length,
+        "width": width,
+        "weight": weight,
+        "offtake": offtake,
+        "strip_per_blank_qty": strip_qty,
+        "standard_rm": standard_rm,
+        "updated_at": datetime.utcnow().isoformat() + "Z",
+    }
+    import urllib.parse
+    p_enc = urllib.parse.quote(part_no, safe="")
+    company_id = (data.get("company_id") or "").strip().upper()
+    url = f"{SUPABASE_URL}/rest/v1/parts?part_no=eq.{p_enc}"
+    if company_id:
+        url += f"&company_id=eq.{company_id}"
+    try:
+        headers = {**_get_headers(), "Prefer": "return=representation"}
+        res = requests.patch(url, headers=headers, json=patch_payload, timeout=10)
+        if res.status_code in (200, 204):
+            rows = res.json() if res.text else []
+            return {"success": True, "part_no": part_no, "data": rows[0] if rows else patch_payload}
+        return {"success": False, "error": f"Database update failed: {res.text}"}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
 
         created = res.json()[0] if res.json() else payload
 
@@ -538,6 +613,61 @@ def create_rm(data):
             created = res.json()[0] if res.json() else payload
             return {"success": True, "rm_code": rm_code, "data": parse_rm_specs(created)}
         return {"success": False, "error": f"Database insertion failed: {res.text}"}
+    except Exception as e:
+        logger.error(f"create_rm exception: {e}")
+        return {"success": False, "error": str(e)}
+
+
+def update_rm(data):
+    """Updates an existing Raw Material sheet record in public.rm table in Supabase."""
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        return {"success": False, "error": "Database not configured"}
+
+    rm_code = (data.get("rm_code") or "").strip().upper()
+    if not rm_code:
+        return {"success": False, "error": "RM Code is required"}
+
+    try:
+        available_sheets = max(0, int(float(data.get("available_sheets") or 0)))
+    except (ValueError, TypeError):
+        available_sheets = 0
+
+    try:
+        weight_per_sheet = round(float(data.get("weight_per_sheet") or 0.0), 3)
+    except (ValueError, TypeError):
+        weight_per_sheet = 0.0
+
+    if weight_per_sheet <= 0:
+        try:
+            t = float(data.get("thickness") or 0)
+            l = float(data.get("length") or 0)
+            w = float(data.get("width") or 0)
+            if t > 0 and l > 0 and w > 0:
+                weight_per_sheet = round((t * l * w * 7.85) / 1000000.0, 3)
+        except Exception:
+            pass
+
+    if weight_per_sheet <= 0:
+        return {"success": False, "error": "Weight per sheet must be greater than zero."}
+
+    patch_payload = {
+        "available_sheets": available_sheets,
+        "weight_per_sheet": weight_per_sheet,
+        "updated_at": datetime.utcnow().isoformat() + "Z",
+    }
+    import urllib.parse
+    rm_enc = urllib.parse.quote(rm_code, safe="")
+    url = f"{SUPABASE_URL}/rest/v1/rm?rm_code=eq.{rm_enc}"
+    try:
+        headers = {**_get_headers(), "Prefer": "return=representation"}
+        res = requests.patch(url, headers=headers, json=patch_payload, timeout=10)
+        if res.status_code in (200, 204):
+            rows = res.json() if res.text else []
+            return {"success": True, "rm_code": rm_code, "data": parse_rm_specs(rows[0]) if rows else patch_payload}
+        return {"success": False, "error": f"Database update failed: {res.text}"}
+    except Exception as e:
+        logger.error(f"update_rm exception: {e}")
+        return {"success": False, "error": str(e)}
     except Exception as e:
         logger.error(f"create_rm exception: {e}")
         return {"success": False, "error": str(e)}

@@ -2535,6 +2535,20 @@ def add_rm_endpoint():
     return jsonify(res), 201
 
 
+@app.route("/api/rm/update", methods=["POST"])
+def update_rm_endpoint():
+    """ERP team edits an existing Raw Material sheet in store master"""
+    body = request.json or request.form.to_dict() or {}
+    role = (session.get("role") or "").strip().lower()
+    if role != "erp":
+        return jsonify({"error": "Unauthorized: Only the ERP Team can edit Raw Material sheets."}), 403
+
+    res = clean_db.update_rm(body)
+    if not res.get("success"):
+        return jsonify({"error": res.get("error", "Failed to update RM sheet")}), 400
+    return jsonify(res), 200
+
+
 @app.route("/api/part/create", methods=["POST"])
 def add_part_endpoint():
     """ERP team adds a new Part master to the engineering catalog"""
@@ -2566,6 +2580,35 @@ def add_part_endpoint():
         NORM_PARTS[normalize_key(part_no)] = part_no
 
     return jsonify(res), 201
+
+
+@app.route("/api/part/update", methods=["POST"])
+def update_part_endpoint():
+    """ERP team edits an existing Part master in the engineering catalog"""
+    body = request.json or request.form.to_dict() or {}
+    role = (session.get("role") or "").strip().lower()
+    if role != "erp":
+        return jsonify({"error": "Unauthorized: Only the ERP Team can edit Part specifications."}), 403
+
+    body["company_id"] = session.get("company_id") or body.get("company_id") or ""
+    res = clean_db.update_part(body)
+    if not res.get("success"):
+        return jsonify({"error": res.get("error", "Failed to update Part")}), 400
+
+    part_no = (body.get("part_no") or "").strip()
+    if part_no and part_no in PARTS:
+        PARTS[part_no].update({
+            "part_desc": body.get("part_desc", PARTS[part_no].get("part_desc", "")),
+            "grade": body.get("grade", PARTS[part_no].get("grade", "HR")),
+            "thickness": float(body.get("thickness", PARTS[part_no].get("thickness", 0))),
+            "length": float(body.get("length", PARTS[part_no].get("length", 0))),
+            "width": float(body.get("width", PARTS[part_no].get("width", 0))),
+            "offtake": int(body.get("offtake", PARTS[part_no].get("offtake", 1))),
+            "strip_per_blank_qty": int(body.get("strip_per_blank_qty", PARTS[part_no].get("strip_per_blank_qty", 1))),
+            "standard_rm": body.get("standard_rm") or None,
+        })
+
+    return jsonify(res), 200
 
 
 @app.route("/api/mrp/create", methods=["POST"])

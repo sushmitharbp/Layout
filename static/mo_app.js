@@ -5370,10 +5370,12 @@ async function loadDbTableData() {
             }
         }
 
+        const canEditRows = (isErp && ["rm", "parts", "mrp"].includes(currentDbTable));
         if (thead) {
             thead.innerHTML = `
                 <tr>
                     <th style="min-width: 65px; width: 65px; position: sticky; left: 0; z-index: 12; background: #f8fafc; border-right: 1px solid #e2e8f0; text-align: center;">Sl. No.</th>
+                    ${canEditRows ? `<th style="min-width: 78px; text-align: center; background: #f8fafc;">Actions</th>` : ""}
                     ${columns.map(c => `<th>${escapeHtml(formatColumnName(c))}</th>`).join("")}
                 </tr>
             `;
@@ -5383,13 +5385,14 @@ async function loadDbTableData() {
         const rows = data.rows || [];
         if (tbody) {
             if (rows.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="${columns.length + 1}" class="loading-cell">No records found matching current query.</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="${columns.length + (canEditRows ? 2 : 1)}" class="loading-cell">No records found matching current query.</td></tr>`;
             } else {
                 tbody.innerHTML = rows.map((row, idx) => {
                     const rowNum = (data.page - 1) * data.limit + idx + 1;
                     return `
                         <tr>
                             <td class="text-muted" style="position: sticky; left: 0; z-index: 2; background: #ffffff; font-size: 0.78rem; border-right: 1px solid #f1f5f9; font-weight: 600; text-align: center;">${rowNum}</td>
+                            ${canEditRows ? `<td style="text-align:center;"><button type="button" class="btn btn-secondary btn-sm" onclick="openEditDbRow(${idx})" style="padding: 3px 9px; font-size: 0.74rem; font-weight: 600;"><i class="fa-solid fa-pen-to-square"></i> Edit</button></td>` : ""}
                             ${columns.map(col => `<td>${formatCellValue(col, row[col], row)}</td>`).join("")}
                         </tr>
                     `;
@@ -6883,13 +6886,97 @@ async function submitAddManualEndbit(e) {
    ERP MASTER DATA MANAGEMENT (ADD RM SHEET & ADD PART MASTER)
    ========================================================================= */
 
+let editingRmCode = null;
+let editingPartNo = null;
+
+function openEditDbRow(rowIdx) {
+    if (currentRole !== "erp") return;
+    const rows = (currentTableData && currentTableData.rows) || [];
+    const row = rows[rowIdx];
+    if (!row) return;
+
+    if (currentDbTable === "rm") {
+        openAddRmModal();
+        editingRmCode = row.rm_code || "";
+        const rmCodeInp = document.getElementById("newRmCode");
+        const gradeInp = document.getElementById("newRmGrade");
+        const thkInp = document.getElementById("newRmThickness");
+        const lenInp = document.getElementById("newRmLength");
+        const widInp = document.getElementById("newRmWidth");
+        const sheetsInp = document.getElementById("newRmSheets");
+        const wtInp = document.getElementById("newRmUnitWeight");
+
+        const parts = String(editingRmCode).split("-");
+        if (gradeInp && parts[0]) gradeInp.value = parts[0];
+        if (thkInp && parts[1] && !isNaN(parseFloat(parts[1]))) thkInp.value = parts[1];
+        if (lenInp && parts[2] && !isNaN(parseFloat(parts[2]))) lenInp.value = parts[2];
+        if (widInp && parts[3] && !isNaN(parseFloat(parts[3]))) widInp.value = parts[3];
+        if (sheetsInp) sheetsInp.value = row.available_sheets ?? 0;
+        if (wtInp && row.weight_per_sheet) wtInp.value = Number(row.weight_per_sheet).toFixed(2);
+        calculateRmCodeAndWeight(Boolean(row.weight_per_sheet));
+        if (rmCodeInp) {
+            rmCodeInp.value = editingRmCode;
+            rmCodeInp.readOnly = true;
+        }
+        const submitBtn = document.getElementById("submitAddRmBtn");
+        if (submitBtn) submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Save RM Changes`;
+    } else if (currentDbTable === "parts") {
+        openAddPartModal();
+        editingPartNo = row.part_no || "";
+        const partNo = document.getElementById("newPartNo");
+        const basePart = document.getElementById("newBasePart");
+        const desc = document.getElementById("newPartDesc");
+        const grade = document.getElementById("newPartGrade");
+        const thk = document.getElementById("newPartThickness");
+        const len = document.getElementById("newPartLength");
+        const wid = document.getElementById("newPartWidth");
+        const wt = document.getElementById("newPartWeight");
+        const offtake = document.getElementById("newPartOfftake");
+        const stripQty = document.getElementById("newPartStripQty");
+
+        if (partNo) { partNo.value = editingPartNo; partNo.readOnly = true; }
+        if (basePart) basePart.value = row.base_part || editingPartNo.split("_")[0].split(" - ")[0];
+        if (desc) desc.value = row.part_desc || "";
+        if (grade && row.grade) grade.value = row.grade;
+        if (thk && row.thickness != null) thk.value = row.thickness;
+        if (len && row.length != null) len.value = row.length;
+        if (wid && row.width != null) wid.value = row.width;
+        if (wt && row.weight != null) wt.value = row.weight;
+        if (offtake && row.offtake != null) offtake.value = row.offtake;
+        if (stripQty && row.strip_per_blank_qty != null) stripQty.value = row.strip_per_blank_qty;
+        calculatePartWeight(Boolean(row.weight));
+        populateStandardRmDropdownForPartModal().then(() => {
+            const sel = document.getElementById("newPartStandardRm");
+            if (sel && row.standard_rm) sel.value = row.standard_rm;
+        });
+        const submitBtn = document.getElementById("submitAddPartBtn");
+        if (submitBtn) submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Save Part Changes`;
+    } else if (currentDbTable === "mrp") {
+        openAddMrpModal(row.part_no || "");
+        const monthInput = document.getElementById("newMrpMonthYear");
+        const scheduleInput = document.getElementById("newMrpMonthlySchedule");
+        const stockInput = document.getElementById("newMrpCurrentStock");
+        if (monthInput && row.month_year) monthInput.value = row.month_year;
+        if (scheduleInput && row.monthly_schedule != null) scheduleInput.value = row.monthly_schedule;
+        if (stockInput && row.current_stock != null) stockInput.value = row.current_stock;
+        updateMrpModalKpis();
+    }
+}
+window.openEditDbRow = openEditDbRow;
+
 function openAddRmModal() {
     if (currentRole !== "erp") {
         alert("Access Restricted: Only the ERP Team can add new Raw Material sheets to Master Data.");
         return;
     }
+    editingRmCode = null;
     const modal = document.getElementById("addRmModal");
     if (!modal) return;
+
+    const rmCodeInp = document.getElementById("newRmCode");
+    if (rmCodeInp) rmCodeInp.readOnly = false;
+    const submitBtn = document.getElementById("submitAddRmBtn");
+    if (submitBtn) submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Save RM Sheet to Store`;
 
     // Reset fields to sensible defaults
     const gradeInp = document.getElementById("newRmGrade");
@@ -6963,7 +7050,9 @@ async function submitAddRmForm(e) {
     }
 
     try {
-        const res = await fetch("/api/rm/create", {
+        const isEdit = Boolean(editingRmCode);
+        if (isEdit) data.rm_code = editingRmCode;
+        const res = await fetch(isEdit ? "/api/rm/update" : "/api/rm/create", {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -7005,11 +7094,15 @@ function openAddPartModal() {
         alert("Access Restricted: Only the ERP Team can add new Part specifications to Master Data.");
         return;
     }
+    editingPartNo = null;
     const modal = document.getElementById("addPartModal");
     if (!modal) return;
 
     // Reset defaults
     const partNo = document.getElementById("newPartNo");
+    if (partNo) partNo.readOnly = false;
+    const submitBtn = document.getElementById("submitAddPartBtn");
+    if (submitBtn) submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Save Part Master`;
     const basePart = document.getElementById("newBasePart");
     const desc = document.getElementById("newPartDesc");
     const grade = document.getElementById("newPartGrade");
@@ -7112,7 +7205,9 @@ async function submitAddPartForm(e) {
     }
 
     try {
-        const res = await fetch("/api/part/create", {
+        const isEdit = Boolean(editingPartNo);
+        if (isEdit) data.part_no = editingPartNo;
+        const res = await fetch(isEdit ? "/api/part/update" : "/api/part/create", {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
