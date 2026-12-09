@@ -479,7 +479,43 @@ class TaraERPClient:
 
         target_raw = str(item_code).strip().upper()
         target_norm = _norm_item_key(item_code)
-        all_items = self.fetch_stock_details(branch_code=branch_code, include_zero_stock=True)
+
+        # Fast targeted ORDS query instead of downloading 25,000 rows sequentially (50+ seconds -> <0.5s)
+        import json as _json
+        import urllib.parse as _up
+        base_prefix = re.split(r'[-_\s]*(?:ITEM|ITM)', target_raw, maxsplit=1)[0].strip()
+        base_prefix = re.sub(r'[^A-Z0-9]', '', base_prefix) or re.sub(r'[^A-Z0-9]', '', target_raw)
+        like_pat = f"%{base_prefix[:12]}%" if len(base_prefix) >= 4 else f"%{target_raw}%"
+
+        if not hasattr(self, "_wip_item_cache"):
+            self._wip_item_cache = {}
+        req_branch = (branch_code or "").strip().upper()
+        cache_key = (req_branch, like_pat)
+        now = time.time()
+        cached_entry = self._wip_item_cache.get(cache_key)
+        if cached_entry and (now - cached_entry[0] < 120):
+            all_items = cached_entry[1]
+        else:
+            all_items = []
+            try:
+                headers = self._get_headers()
+                q_obj = {"item_code": {"$like": like_pat}, "onhand_stock": {"$gt": 0}}
+                if req_branch and req_branch != "ALL":
+                    q_obj["branch_code"] = req_branch
+                q_str = _up.quote(_json.dumps(q_obj))
+                url = f"{self.base_url}/Stock_Details/?q={q_str}&limit=200"
+                res = self.session.get(url, headers=headers, timeout=10)
+                if res.status_code == 401:
+                    headers = {"Authorization": f"Bearer {self.get_access_token(force_refresh=True)}", "Accept": "application/json"}
+                    res = self.session.get(url, headers=headers, timeout=10)
+                if res.status_code == 200:
+                    for it in res.json().get("items", []):
+                        sd = str(it.get("store_desc") or "").strip().lower()
+                        if sd not in EXCLUDED_STORES:
+                            all_items.append(it)
+                    self._wip_item_cache[cache_key] = (now, all_items)
+            except Exception as e:
+                logger.warning(f"[Tara ERP] Fast WIP stock query failed for {item_code}: {e}")
 
         wip_total = 0.0
         matched_cats = []

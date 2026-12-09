@@ -120,11 +120,20 @@ def search_parts(query="", limit=30, company_id=None):
     if query:
         q = query.strip()
         clean_q = re.sub(r'[^A-Z0-9]', '', q.upper())
+        or_parts = [f"part_no.ilike.*{q}*", f"part_desc.ilike.*{q}*"]
         if clean_q and clean_q != q.upper():
-            base_pfx = clean_q.split("ITEM")[0] if "ITEM" in clean_q else clean_q
-            url += f"&or=(part_no.ilike.*{q}*,part_desc.ilike.*{q}*,part_no.ilike.*{clean_q}*,part_no.ilike.*{base_pfx}*)"
-        else:
-            url += f"&or=(part_no.ilike.*{q}*,part_desc.ilike.*{q}*)"
+            or_parts.append(f"part_no.ilike.*{clean_q}*")
+        m_item = re.match(r'^([A-Z0-9]+?)(?:ITEM|ITM)0*(\d+)$', clean_q)
+        if m_item:
+            base_part_q, item_num_q = m_item.group(1), m_item.group(2)
+            or_parts.append(f"part_no.ilike.*{base_part_q}_{item_num_q}*")
+            or_parts.append(f"part_no.ilike.*{base_part_q}_{int(item_num_q):02d}*")
+            or_parts.append(f"part_no.ilike.*{base_part_q}*Item*{item_num_q}*")
+        elif "ITEM" in clean_q:
+            base_pfx = clean_q.split("ITEM")[0]
+            if base_pfx:
+                or_parts.append(f"part_no.ilike.*{base_pfx}*")
+        url += f"&or=({','.join(or_parts)})"
     url += "&order=part_no.asc"
 
     return _safe_supabase_get(url, company_id=company_id)
