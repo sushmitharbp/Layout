@@ -657,7 +657,10 @@ def update_rm(data):
     }
     import urllib.parse
     rm_enc = urllib.parse.quote(rm_code, safe="")
+    company_id = (data.get("company_id") or "").strip().upper()
     url = f"{SUPABASE_URL}/rest/v1/rm?rm_code=eq.{rm_enc}"
+    if company_id:
+        url += f"&company_id=eq.{company_id}"
     try:
         headers = {**_get_headers(), "Prefer": "return=representation"}
         res = requests.patch(url, headers=headers, json=patch_payload, timeout=10)

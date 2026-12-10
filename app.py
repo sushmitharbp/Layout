@@ -2543,6 +2543,7 @@ def update_rm_endpoint():
     if role != "erp":
         return jsonify({"error": "Unauthorized: Only the ERP Team can edit Raw Material sheets."}), 403
 
+    body["company_id"] = session.get("company_id") or body.get("company_id") or ""
     res = clean_db.update_rm(body)
     if not res.get("success"):
         return jsonify({"error": res.get("error", "Failed to update RM sheet")}), 400
