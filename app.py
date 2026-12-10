@@ -1984,6 +1984,16 @@ def get_mo_detail(mo_number):
     if not mo:
         return jsonify({"error": "Material Order not found"}), 404
 
+    # Ensure recorded endbits from the `endbits` table are attached when `mo.endbits` is empty
+    existing_ebs = mo.get("endbits")
+    if not existing_ebs or not isinstance(existing_ebs, list) or len(existing_ebs) == 0:
+        try:
+            eb_rows = MO_ENGINE.list_endbits(mo_number=mo_number)
+            if eb_rows:
+                mo["endbits"] = eb_rows
+        except Exception:
+            pass
+
     is_std = mo.get("is_standard_layout") is not False and str(mo.get("is_standard_layout", "")).lower() not in ("false", "0", "no")
     if is_std and not mo.get("image_url"):
         p_no = mo.get("part_no") or mo.get("base_part") or ""
