@@ -1794,6 +1794,10 @@ class MOWorkflowEngine:
                         if not eb_grade:
                             eb_grade = mo_grade_map.get(m_no) or "HR"
 
+                        unit_wt = float(r.get("weight") or 0)
+                        if unit_wt <= 0 and thk > 0 and length > 0 and wid > 0:
+                            unit_wt = round((thk * length * wid * 7.85) / 1000000.0, 3)
+
                         all_ebs.append({
                             "id": r.get("id"),
                             "endbit_id": f"EB-{r.get('id')}",
@@ -1809,7 +1813,8 @@ class MOWorkflowEngine:
                             "grade": eb_grade,
                             "available_qty": qty,
                             "initial_qty": qty,
-                            "weight_kg": float(r.get("weight") or 0),
+                            "weight_kg": unit_wt,
+                            "total_weight_kg": round(unit_wt * qty, 3),
                             "status": "AVAILABLE" if qty > 0 else "CONSUMED",
                             "created_at": r.get("created_at")
                         })
@@ -2333,7 +2338,10 @@ class MOWorkflowEngine:
             sum(p.get("parts_produced", 0) for p in e.get("parts_created", []))
             for e in all_ebs
         )
-        total_weight_kg = sum(float(e.get("weight_kg") or 0) for e in all_ebs)
+        total_weight_kg = sum(
+            float(e.get("total_weight_kg") if e.get("total_weight_kg") is not None else (float(e.get("weight_kg") or 0) * float(e.get("available_qty") or 0)))
+            for e in all_ebs
+        )
         return {
             "total_endbits": total_items,
             "total_records": total_items,
