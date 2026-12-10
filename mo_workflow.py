@@ -1752,12 +1752,22 @@ class MOWorkflowEngine:
                 )
                 if res.status_code == 200:
                     mo_comp_map = {}
+                    mo_grade_map = {}
                     try:
                         for m in self.list_mos():
                             m_no = m.get("mo_number") or m.get("mo_no")
                             m_cid = (m.get("company_id") or m.get("branch_code") or "").strip().upper()
-                            if m_no and m_cid:
-                                mo_comp_map[str(m_no).strip()] = m_cid
+                            m_grade = (m.get("grade") or "").strip().upper()
+                            if not m_grade:
+                                rm_str = str(m.get("rm_erp") or m.get("rm_code") or "").strip().upper()
+                                g_m = re.match(r'^([A-Z]+(?:\s*-\s*[A-Z]+)?)', rm_str)
+                                if g_m:
+                                    m_grade = g_m.group(1).strip()
+                            if m_no:
+                                if m_cid:
+                                    mo_comp_map[str(m_no).strip()] = m_cid
+                                if m_grade:
+                                    mo_grade_map[str(m_no).strip()] = m_grade
                     except Exception:
                         pass
 
@@ -1775,6 +1785,15 @@ class MOWorkflowEngine:
                             thk, wid, length = (nums[0] if nums else 0), 0, 0
                         m_no = str(r.get("mo_no") or "-").strip()
                         resolved_cid = mo_comp_map.get(m_no) or r.get("company_id") or "PEPIPL"
+
+                        eb_grade = (r.get("grade") or "").strip().upper()
+                        if not eb_grade and "-" in eb_desc:
+                            prefix = eb_desc.split("-", 1)[0].strip().upper()
+                            if prefix and re.match(r'^[A-Z]+$', prefix):
+                                eb_grade = prefix
+                        if not eb_grade:
+                            eb_grade = mo_grade_map.get(m_no) or "HR"
+
                         all_ebs.append({
                             "id": r.get("id"),
                             "endbit_id": f"EB-{r.get('id')}",
@@ -1787,7 +1806,7 @@ class MOWorkflowEngine:
                             "thickness": thk,
                             "length": length,
                             "width": wid,
-                            "grade": eb_desc.split("-")[1] if "-" in eb_desc else "YS",
+                            "grade": eb_grade,
                             "available_qty": qty,
                             "initial_qty": qty,
                             "weight_kg": float(r.get("weight") or 0),
