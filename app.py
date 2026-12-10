@@ -1891,11 +1891,27 @@ def get_mo_summary():
 
         # Compute Part Weight across all main + sub-parts
         calc_part_wt = 0.0
+        all_items_per_sheet = len(raw_item_map) > 0 and sheets_used > 1
         for p_item, item_rec in raw_item_map:
             unit_wt = _get_part_blank_weight(p_item["part_no"], mo, item_rec=item_rec)
             p_item_wt = round(unit_wt * p_item["qty"], 2) if unit_wt > 0 and p_item["qty"] > 0 else 0.0
             p_item["part_weight_kg"] = p_item_wt
             calc_part_wt += p_item_wt
+            if isinstance(item_rec, dict):
+                bps = float(item_rec.get("blanks_per_sheet") or item_rec.get("blank_qty") or 0)
+                stq = float(item_rec.get("strip_per_blank_qty") or item_rec.get("strip_qty") or 1)
+                if bps <= 0 or abs(p_item["qty"] - (bps * stq)) > 0.01:
+                    all_items_per_sheet = False
+            else:
+                all_items_per_sheet = False
+
+        # If an MO stored per-sheet blank_qty instead of total (blank_qty * sheets_used), scale to total
+        if all_items_per_sheet and calc_part_wt > 0 and rm_weight_kg > 0 and (calc_part_wt * sheets_used) <= (rm_weight_kg * 1.02):
+            calc_part_wt = 0.0
+            for p_item, _ in raw_item_map:
+                p_item["qty"] = round(p_item["qty"] * sheets_used, 2)
+                p_item["part_weight_kg"] = round(p_item["part_weight_kg"] * sheets_used, 2)
+                calc_part_wt += p_item["part_weight_kg"]
 
         # Conserve physical mass: part weight can never exceed RM weight
         if rm_weight_kg <= 0:
