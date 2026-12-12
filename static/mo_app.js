@@ -55,7 +55,11 @@ const ROLE_CONFIGS = {
 document.addEventListener("DOMContentLoaded", () => {
     initRole();
     initUnitSwitcher();
-    Promise.all([loadStats(), loadOrders(), loadDbTablesOverview()]).catch(console.error);
+    const startupTasks = [loadStats(), loadOrders()];
+    if (currentRole === "erp") {
+        startupTasks.push(loadDbTablesOverview());
+    }
+    Promise.all(startupTasks).catch(console.error);
     startNotificationsPolling();
 
     const sheetsInput = document.getElementById("sheetsRequired");
@@ -64,13 +68,6 @@ document.addEventListener("DOMContentLoaded", () => {
             updateAutomatedConstraints();
         });
     }
-
-    // Lazy prefetch RYG reorder data in background after initial page render settles
-    setTimeout(() => {
-        if (typeof loadRygData === "function") {
-            loadRygData(true);
-        }
-    }, 3500);
 });
 
 // Role Management

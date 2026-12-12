@@ -493,7 +493,7 @@ class TaraERPClient:
         cache_key = (req_branch, like_pat)
         now = time.time()
         cached_entry = self._wip_item_cache.get(cache_key)
-        if cached_entry and (now - cached_entry[0] < 120):
+        if cached_entry and (now - cached_entry[0] < 300):
             all_items = cached_entry[1]
         else:
             all_items = []
@@ -504,10 +504,10 @@ class TaraERPClient:
                     q_obj["branch_code"] = req_branch
                 q_str = _up.quote(_json.dumps(q_obj))
                 url = f"{self.base_url}/Stock_Details/?q={q_str}&limit=200"
-                res = self.session.get(url, headers=headers, timeout=10)
+                res = self.session.get(url, headers=headers, timeout=6)
                 if res.status_code == 401:
                     headers = {"Authorization": f"Bearer {self.get_access_token(force_refresh=True)}", "Accept": "application/json"}
-                    res = self.session.get(url, headers=headers, timeout=10)
+                    res = self.session.get(url, headers=headers, timeout=6)
                 if res.status_code == 200:
                     for it in res.json().get("items", []):
                         sd = str(it.get("store_desc") or "").strip().lower()

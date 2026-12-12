@@ -640,16 +640,6 @@ def get_part_details(part_no):
                             "yield_pct": None
                         }
                     })
-            wip_stock_val = 0.0
-            wip_cats = []
-            try:
-                from tara_erp_client import tara_erp_client
-                wip_res = tara_erp_client.get_wip_stock_for_item(target_part_no, branch_code=branch)
-                wip_stock_val = wip_res.get("wip_stock", 0.0)
-                wip_cats = wip_res.get("categories", [])
-            except Exception:
-                pass
-
             return jsonify({
                 "base_part": clean_base,
                 "part_no": db_part.get("part_no"),
@@ -663,8 +653,6 @@ def get_part_details(part_no):
                 "offtake": db_part.get("offtake", 1),
                 "records": records,
                 "matching_rms": matching_rms,
-                "wip_stock": wip_stock_val,
-                "wip_categories": wip_cats,
                 "mrp": {
                     "monthly_schedule": mrp_rec.get("monthly_schedule", 0),
                     "initial_stock": mrp_rec.get("initial_stock", mrp_rec.get("current_stock", 0)),
@@ -674,9 +662,7 @@ def get_part_details(part_no):
                     "current_stock": mrp_rec.get("current_stock", 0),
                     "base_qty_to_produce": mrp_rec.get("base_qty_to_produce", mrp_rec.get("qty_to_produce", 0)),
                     "qty_to_produce": mrp_rec.get("qty_to_produce", 0),
-                    "balance_to_produce": mrp_rec.get("balance_to_produce", 0),
-                    "wip_stock": wip_stock_val,
-                    "wip_categories": wip_cats
+                    "balance_to_produce": mrp_rec.get("balance_to_produce", 0)
                 }
             })
     except Exception as e:
@@ -728,15 +714,6 @@ def get_part_details(part_no):
                     target_part_data["mrp"] = {"monthly_schedule": 0, "current_stock": 0, "qty_to_produce": 0}
             except Exception:
                 target_part_data["mrp"] = {"monthly_schedule": 0, "current_stock": 0, "qty_to_produce": 0}
-        try:
-            from tara_erp_client import tara_erp_client
-            wip_res = tara_erp_client.get_wip_stock_for_item(part_clean, branch_code=branch)
-            target_part_data["wip_stock"] = wip_res.get("wip_stock", 0.0)
-            target_part_data["wip_categories"] = wip_res.get("categories", [])
-            target_part_data["mrp"]["wip_stock"] = wip_res.get("wip_stock", 0.0)
-            target_part_data["mrp"]["wip_categories"] = wip_res.get("categories", [])
-        except Exception:
-            pass
         return jsonify(target_part_data)
         
     return jsonify({"error": "Part not found"}), 404
