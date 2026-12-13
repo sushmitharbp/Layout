@@ -1927,12 +1927,20 @@ def get_mo_summary():
 
         # Compute Part Weight across all main + sub-parts
         calc_part_wt = 0.0
+        calc_part_wt_nodiv = 0.0
+        has_strip_gt1 = False
         all_items_per_sheet = len(raw_item_map) > 0 and sheets_used > 1
         for p_item, item_rec in raw_item_map:
             unit_wt = _get_part_blank_weight(p_item["part_no"], mo, item_rec=item_rec)
             p_item_wt = round(unit_wt * p_item["qty"], 2) if unit_wt > 0 and p_item["qty"] > 0 else 0.0
             p_item["part_weight_kg"] = p_item_wt
             calc_part_wt += p_item_wt
+            sq_item = float((item_rec or {}).get("strip_per_blank_qty") or (item_rec or {}).get("strip_qty") or 1) if isinstance(item_rec, dict) else 1.0
+            if sq_item > 1:
+                has_strip_gt1 = True
+                calc_part_wt_nodiv += round(unit_wt * sq_item * p_item["qty"], 2) if unit_wt > 0 and p_item["qty"] > 0 else 0.0
+            else:
+                calc_part_wt_nodiv += p_item_wt
             if isinstance(item_rec, dict):
                 bps = float(item_rec.get("blanks_per_sheet") or item_rec.get("blank_qty") or 0)
                 stq = float(item_rec.get("strip_per_blank_qty") or item_rec.get("strip_qty") or 1)
@@ -1944,10 +1952,23 @@ def get_mo_summary():
         # If an MO stored per-sheet blank_qty instead of total (blank_qty * sheets_used), scale to total
         if all_items_per_sheet and calc_part_wt > 0 and rm_weight_kg > 0 and (calc_part_wt * sheets_used) <= (rm_weight_kg * 1.02):
             calc_part_wt = 0.0
-            for p_item, _ in raw_item_map:
+            calc_part_wt_nodiv = 0.0
+            for p_item, item_rec in raw_item_map:
                 p_item["qty"] = round(p_item["qty"] * sheets_used, 2)
                 p_item["part_weight_kg"] = round(p_item["part_weight_kg"] * sheets_used, 2)
                 calc_part_wt += p_item["part_weight_kg"]
+                sq_item = float((item_rec or {}).get("strip_per_blank_qty") or (item_rec or {}).get("strip_qty") or 1) if isinstance(item_rec, dict) else 1.0
+                calc_part_wt_nodiv += round(p_item["part_weight_kg"] * sq_item, 2) if sq_item > 1 else p_item["part_weight_kg"]
+
+        # If size was already the individual part size (not strip size), avoid over-dividing by strip_qty
+        if has_strip_gt1 and rm_weight_kg > 0 and stored_yield >= 50 and calc_part_wt < (rm_weight_kg * 0.35):
+            if 0 < calc_part_wt_nodiv <= (rm_weight_kg * 1.02) and calc_part_wt_nodiv > calc_part_wt:
+                calc_part_wt = 0.0
+                for p_item, item_rec in raw_item_map:
+                    sq_item = float((item_rec or {}).get("strip_per_blank_qty") or (item_rec or {}).get("strip_qty") or 1) if isinstance(item_rec, dict) else 1.0
+                    if sq_item > 1:
+                        p_item["part_weight_kg"] = round(p_item["part_weight_kg"] * sq_item, 2)
+                    calc_part_wt += p_item["part_weight_kg"]
 
         # Conserve physical mass: part weight can never exceed RM weight
         if rm_weight_kg <= 0:
