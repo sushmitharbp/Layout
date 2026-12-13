@@ -1499,8 +1499,8 @@ def create_app_mo(data, company_id=None):
     if rm_code and no_of_rm_sheets > 0 and mo_status_upper in ("RELEASED_TO_ERP", "RELEASED", "COMPLETED"):
         update_rm_sheets(rm_code, -no_of_rm_sheets)
 
-    # 2. Log generated endbit into endbits table if applicable
-    if endbits_desc and no_of_rm_sheets > 0 and mo_status_upper not in ("CANCELLED", "REJECTED"):
+    # 2. Log generated endbit into endbits table ONLY when MO is released to ERP / completed
+    if endbits_desc and no_of_rm_sheets > 0 and mo_status_upper in ("RELEASED_TO_ERP", "RELEASED", "COMPLETED"):
         log_endbit_batch(mo_no, endbits_desc, no_of_rm_sheets, endbit_weight, company_id=company_id)
 
     return {"success": True, "mo_no": mo_no, "data": inserted or record}

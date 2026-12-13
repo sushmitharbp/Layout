@@ -345,8 +345,9 @@ class MOWorkflowEngine:
             if not cur_ebs:
                 mos = self._load_local()
                 for m in mos:
-                    if not m.get("endbits"):
-                        created = self.save_endbits_from_mo(m)
+                    m_st = str(m.get("status") or "").upper()
+                    if m_st in ("RELEASED_TO_ERP", "RELEASED", "COMPLETED") and not m.get("endbits"):
+                        created = self.save_endbits_from_mo(m, persist=True)
                         if created:
                             m["endbits"] = created
                             if isinstance(m.get("constraints_status"), dict):
@@ -779,13 +780,13 @@ class MOWorkflowEngine:
                 print(f"[MO Workflow] Error saving to app_mo: {e}")
                 raise
 
-        # 2. Process and save end bits (offcuts) produced from this MO layout
-        created_endbits = self.save_endbits_from_mo(record, mo_data.get("endbits"))
+        # 2. Plan end bits metadata on the MO record without adding to End Bits Store until ERP release
+        created_endbits = self.save_endbits_from_mo(record, mo_data.get("endbits"), persist=False)
         record["endbits"] = created_endbits
         if "constraints_status" in record and isinstance(record["constraints_status"], dict):
             record["constraints_status"]["endbits"] = created_endbits
         if created_endbits:
-            audit_entry["remarks"] = f"{audit_entry['remarks']} [End Bits Configured: {len(created_endbits)} offcut types]"
+            audit_entry["remarks"] = f"{audit_entry['remarks']} [End Bits Planned: {len(created_endbits)} offcut types (added on ERP release)]"
 
         # Always keep local backup store synchronized
         self._save_local(record)
@@ -1261,6 +1262,17 @@ class MOWorkflowEngine:
             # =========================================================================
             # NORMAL SHEET MO EXECUTION: Deduct rm_main_store_stock, update parts_fg_wip_stock, erp_mo_reports, mrp
             # =========================================================================
+            # Persist generated end bits into End Bits Store strictly upon ERP release
+            try:
+                created_ebs = self.save_endbits_from_mo(mo, mo.get("endbits") or cs.get("endbits"), persist=True)
+                if created_ebs:
+                    mo["endbits"] = created_ebs
+                    if isinstance(mo.get("constraints_status"), dict):
+                        mo["constraints_status"]["endbits"] = created_ebs
+                    updates_summary["endbits_created"] = len(created_ebs)
+            except Exception as e:
+                print(f"[MO Execution] Error saving endbits on ERP release: {e}")
+
             if not self.use_supabase:
                 mo["stock_deducted"] = True
                 return updates_summary
@@ -1553,10 +1565,10 @@ class MOWorkflowEngine:
 
         return mo, summary
 
-    def save_endbits_from_mo(self, mo_record, endbits_input=None):
+    def save_endbits_from_mo(self, mo_record, endbits_input=None, persist=True):
         """
-        Extracts, calculates, and records end bits (offcuts) produced from creating an MO.
-        Saves each end bit into the End Bits Store (data_endbits_store.json & Supabase).
+        Extracts, calculates, and records end bits (offcuts) produced from an MO.
+        When persist=True (on ERP release), saves each end bit into the End Bits Store.
         """
         mo_id = mo_record.get("mo_number") or ""
         sheets = max(1.0, float(mo_record.get("sheets_required") or 1.0))
@@ -1656,18 +1668,31 @@ class MOWorkflowEngine:
             }
             processed_endbits.append(eb_record)
 
-        if processed_endbits:
+        if processed_endbits and persist:
             if self.use_supabase:
                 import db_clean as clean_db
-                for eb_r in processed_endbits:
-                    try:
-                        dim_desc = eb_r.get("dim") or eb_r.get("name") or "Offcut"
-                        qty = float(eb_r.get("available_qty") or eb_r.get("initial_qty") or 1)
-                        wt = float(eb_r.get("weight_kg") or 0)
-                        eb_comp = mo_record.get("company_id") or mo_record.get("branch_code") or "PEPIPL"
-                        clean_db.log_endbit_batch(mo_id, dim_desc, qty, wt, company_id=eb_comp)
-                    except Exception as e:
-                        print(f"[MO Workflow] Supabase endbit log error: {e}")
+                # Avoid duplicate endbits if already logged for this MO
+                existing_mo_ebs = []
+                try:
+                    chk = self.session.get(
+                        f"{SUPABASE_URL}/rest/v1/endbits?mo_no=eq.{mo_id}&select=id",
+                        headers=self._get_supabase_headers(),
+                        timeout=5
+                    )
+                    if chk.status_code == 200:
+                        existing_mo_ebs = chk.json() or []
+                except Exception:
+                    existing_mo_ebs = []
+                if not existing_mo_ebs:
+                    for eb_r in processed_endbits:
+                        try:
+                            dim_desc = eb_r.get("dim") or eb_r.get("name") or "Offcut"
+                            qty = float(eb_r.get("available_qty") or eb_r.get("initial_qty") or 1)
+                            wt = float(eb_r.get("weight_kg") or 0)
+                            eb_comp = mo_record.get("company_id") or mo_record.get("branch_code") or "PEPIPL"
+                            clean_db.log_endbit_batch(mo_id, dim_desc, qty, wt, company_id=eb_comp)
+                        except Exception as e:
+                            print(f"[MO Workflow] Supabase endbit log error: {e}")
             else:
                 all_ebs = self._load_endbits_local()
                 existing_ids = {e.get("endbit_id") for e in processed_endbits}
@@ -1797,25 +1822,33 @@ class MOWorkflowEngine:
                 if res.status_code == 200:
                     mo_comp_map = {}
                     mo_grade_map = {}
+                    mo_status_map = {}
                     try:
                         for m in self.list_mos():
                             m_no = m.get("mo_number") or m.get("mo_no")
                             m_cid = (m.get("company_id") or m.get("branch_code") or "").strip().upper()
                             m_grade = (m.get("grade") or "").strip().upper()
+                            m_status = str(m.get("status") or "").strip().upper()
                             if not m_grade:
                                 rm_str = str(m.get("rm_erp") or m.get("rm_code") or "").strip().upper()
                                 g_m = re.match(r'^([A-Z]+(?:\s*-\s*[A-Z]+)?)', rm_str)
                                 if g_m:
                                     m_grade = g_m.group(1).strip()
                             if m_no:
+                                m_no_key = str(m_no).strip()
+                                mo_status_map[m_no_key] = m_status
                                 if m_cid:
-                                    mo_comp_map[str(m_no).strip()] = m_cid
+                                    mo_comp_map[m_no_key] = m_cid
                                 if m_grade:
-                                    mo_grade_map[str(m_no).strip()] = m_grade
+                                    mo_grade_map[m_no_key] = m_grade
                     except Exception:
                         pass
 
                     for r in res.json():
+                        m_no = str(r.get("mo_no") or "-").strip()
+                        if m_no and m_no != "-" and not m_no.upper().startswith("MANUAL-") and m_no in mo_status_map:
+                            if mo_status_map[m_no] not in ("RELEASED_TO_ERP", "RELEASED", "COMPLETED", "APPROVED"):
+                                continue
                         qty = float(r.get("quantity") or 0)
                         eb_desc = r.get("endbit") or ""
                         nums = [float(x) for x in re.findall(r'[\d\.]+', eb_desc) if float(x) > 0]
@@ -1867,7 +1900,21 @@ class MOWorkflowEngine:
 
         # Fallback to local store if Supabase returned 0 and not configured or empty
         if not all_ebs:
-            all_ebs = self._load_endbits_local()
+            local_ebs = self._load_endbits_local()
+            try:
+                local_mo_status = {
+                    str(m.get("mo_number") or m.get("mo_no") or "").strip(): str(m.get("status") or "").strip().upper()
+                    for m in self.list_mos()
+                    if (m.get("mo_number") or m.get("mo_no"))
+                }
+            except Exception:
+                local_mo_status = {}
+            all_ebs = [
+                e for e in local_ebs
+                if (str(e.get("mo_number") or "").strip() not in local_mo_status)
+                or str(e.get("mo_number") or "").strip().upper().startswith("MANUAL-")
+                or local_mo_status.get(str(e.get("mo_number") or "").strip()) in ("RELEASED_TO_ERP", "RELEASED", "COMPLETED", "APPROVED")
+            ]
 
         filtered = all_ebs
         if company_id:
@@ -2552,6 +2599,21 @@ class MOWorkflowEngine:
 
         self._update_mo(mo)
 
+        # Ensure no endbits remain in store for a cancelled MO
+        try:
+            local_ebs = self._load_endbits_local()
+            cleaned_ebs = [e for e in local_ebs if str(e.get("mo_number") or "").strip() != str(mo_number).strip()]
+            if len(cleaned_ebs) != len(local_ebs):
+                self._save_endbits_local(cleaned_ebs)
+            if self.use_supabase:
+                self.session.delete(
+                    f"{SUPABASE_URL}/rest/v1/endbits?mo_no=eq.{mo_number}",
+                    headers=self._get_supabase_headers(),
+                    timeout=5
+                )
+        except Exception:
+            pass
+
         # Dispatch urgent rejection notification to Shearing
         role_label = role_info.get("name", role.upper())
         self.notification_engine.create_notification(
@@ -2762,6 +2824,21 @@ class MOWorkflowEngine:
         mo["audit_trail"] = audit_trail
 
         self._update_mo(mo)
+
+        # Ensure no endbits remain in store for a cancelled MO
+        try:
+            local_ebs = self._load_endbits_local()
+            cleaned_ebs = [e for e in local_ebs if str(e.get("mo_number") or "").strip() != str(mo_number).strip()]
+            if len(cleaned_ebs) != len(local_ebs):
+                self._save_endbits_local(cleaned_ebs)
+            if self.use_supabase:
+                self.session.delete(
+                    f"{SUPABASE_URL}/rest/v1/endbits?mo_no=eq.{mo_number}",
+                    headers=self._get_supabase_headers(),
+                    timeout=5
+                )
+        except Exception:
+            pass
 
         target_role = "shearing" if role == "erp" else (prev_stage.lower() if prev_stage in ("KRYSALIS", "PURCHASE", "ERP") else "erp")
         self.notification_engine.create_notification(
