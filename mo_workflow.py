@@ -612,17 +612,61 @@ class MOWorkflowEngine:
         ):
             is_std = False
         constraints = mo_data.get("constraints_status", {})
+        if not isinstance(constraints, dict):
+            constraints = {}
         constraints_satisfied = bool(constraints.get("all_satisfied", True))
         yield_pct = mo_data.get("yield_pct")
-        if yield_pct is not None and isinstance(constraints, dict):
+        if yield_pct is not None:
             constraints["yield_pct"] = yield_pct
+
+        company_id = mo_data.get("company_id") or "PEPIPL"
+        branch_code = mo_data.get("branch_code") or mo_data.get("branch") or company_id
+
+        # Server-side FG RYG check for PEPIPL (GREEN / WHITE -> route to Purchase Approval)
+        if str(branch_code or company_id).upper() == "PEPIPL":
+            try:
+                from fg_reorder_service import fg_reorder_service
+                check_parts = []
+                for p in (mo_data.get("part_no"), mo_data.get("base_part")):
+                    if p and str(p).strip() and str(p).strip() not in check_parts:
+                        check_parts.append(str(p).strip())
+                for lp in (mo_data.get("parts") or []):
+                    if isinstance(lp, dict):
+                        p_val = lp.get("part_no") or lp.get("child_part_no") or lp.get("base_part")
+                        if p_val and str(p_val).strip() and str(p_val).strip() not in check_parts:
+                            check_parts.append(str(p_val).strip())
+
+                fg_ryg_hit = None
+                fg_ryg_first = None
+                for cp in check_parts:
+                    res = fg_reorder_service.get_fg_ryg_status_for_part(cp)
+                    if res:
+                        if not fg_ryg_first:
+                            fg_ryg_first = res
+                        if res.get("requires_purchase_approval"):
+                            fg_ryg_hit = res
+                            break
+
+                chosen_ryg = fg_ryg_hit or fg_ryg_first
+                if chosen_ryg:
+                    constraints["fg_ryg_status"] = chosen_ryg["status"]
+                    constraints["fg_ryg_part"] = chosen_ryg.get("part_no")
+                    constraints["fg_ryg_ok"] = not chosen_ryg.get("requires_purchase_approval", False)
+                if fg_ryg_hit:
+                    failed_list = list(constraints.get("failed_constraints") or [])
+                    reason = f"FG Stock {fg_ryg_hit['status']} ({fg_ryg_hit['part_no']}: {fg_ryg_hit['pipeline_total']}/{fg_ryg_hit['toc_qty']})"
+                    if not any("FG Stock" in str(fc) for fc in failed_list):
+                        failed_list.append(reason)
+                    constraints["failed_constraints"] = failed_list
+                    constraints["all_satisfied"] = False
+                    constraints_satisfied = False
+            except Exception:
+                pass
 
         routing = self.evaluate_workflow_path(is_std, constraints_satisfied, yield_pct=yield_pct)
         now_iso = datetime.utcnow().isoformat() + "Z"
 
         mo_id = mo_data.get("mo_number") or f"MO-{int(time.time())}"
-        company_id = mo_data.get("company_id") or "PEPIPL"
-        branch_code = mo_data.get("branch_code") or mo_data.get("branch") or company_id
         
         audit_entry = {
             "action": "CREATED",

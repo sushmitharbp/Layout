@@ -2784,13 +2784,37 @@ function updateAutomatedConstraints(feasibility = null, layoutRecord = null) {
         failedConstraints.push("Plan Exceeds Remaining Demand");
     }
 
+    // 4b. FG RYG Check (PEPIPL: GREEN / WHITE requires Purchase Approval / Krysalis+Purchase)
+    let fgRygHit = null;
+    if (planParts && planParts.length > 0) {
+        for (const p of planParts) {
+            if (p && p.fg_ryg && (p.fg_ryg.requires_purchase_approval || p.fg_ryg.status === "GREEN" || p.fg_ryg.status === "WHITE")) {
+                fgRygHit = p.fg_ryg;
+                break;
+            }
+        }
+    }
+    if (!fgRygHit) {
+        const topFgRyg = currentIntelData?.fg_ryg || selectedPartData?.fg_ryg || null;
+        if (topFgRyg && (topFgRyg.requires_purchase_approval || topFgRyg.status === "GREEN" || topFgRyg.status === "WHITE")) {
+            fgRygHit = topFgRyg;
+        }
+    }
+    const isFgRygOk = !fgRygHit;
+    if (fgRygHit) {
+        failedConstraints.push(`FG Stock ${fgRygHit.status} (${fgRygHit.part_no || "Part"}: ${fgRygHit.pipeline_total}/${fgRygHit.toc_qty})`);
+    }
+
     const allSatisfied = failedConstraints.length === 0;
 
     if (statusHidden) {
+        const fgRygAny = fgRygHit || currentIntelData?.fg_ryg || selectedPartData?.fg_ryg || null;
         statusHidden.value = JSON.stringify({
             stock_available: isStockSufficient,
             mrp_available: isMrpAvailable,
             remaining_quota_satisfied: isRemainingSufficient,
+            fg_ryg_ok: isFgRygOk,
+            fg_ryg_status: fgRygAny?.status || null,
             yield_satisfied: isStd,
             all_satisfied: allSatisfied,
             failed_constraints: failedConstraints

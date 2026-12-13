@@ -450,5 +450,59 @@ class FgReorderService:
             "api_error": api_error
         }
 
+    @staticmethod
+    def extract_base_part_no(part_no: str) -> str:
+        """Strip subpart suffixes like ' - Item 5', 'ITEM05', '_5' to get the base FG part number."""
+        s = str(part_no or "").strip()
+        if not s:
+            return ""
+        # Strip ' - Item 5', ' - ITM 2', etc.
+        s = re.split(r'\s+-\s+(?:item|itm)\b', s, flags=re.IGNORECASE)[0].strip()
+        # Strip 'ITEM05' / 'ITM05' / '-ITEM5'
+        s = re.split(r'[-_\s]*(?:item|itm)\d*$', s, flags=re.IGNORECASE)[0].strip()
+        # Strip '_5' / '_12'
+        s = re.split(r'_\d+$', s)[0].strip()
+        return s
+
+    def get_fg_ryg_status_for_part(self, part_no: str) -> Optional[Dict[str, Any]]:
+        """
+        Look up live FG RYG status for a part (or its base FG part) from cached/live FG RYG data.
+        Returns dict with status, toc_qty, pipeline_total, ratio_pct, requires_purchase_approval (GREEN/WHITE),
+        or None if the part is not in FG_INHOUSE_NORMS.
+        """
+        raw = str(part_no or "").strip()
+        if not raw:
+            return None
+        base = self.extract_base_part_no(raw)
+        candidates = []
+        for c in (raw, base):
+            nk = _norm_part_code(c)
+            if nk and nk not in candidates:
+                candidates.append(nk)
+        if not candidates:
+            return None
+
+        # Quick check against FG_INHOUSE_NORMS before hitting API
+        norm_keys = {_norm_part_code(n["part_no"]) for n in FG_INHOUSE_NORMS}
+        if not any(c in norm_keys for c in candidates):
+            return None
+
+        data = self.get_fg_ryg_data()
+        for item in data.get("items") or []:
+            item_nk = _norm_part_code(item.get("part_no", ""))
+            if item_nk in candidates:
+                st = str(item.get("status", "")).upper()
+                return {
+                    "part_no": item.get("part_no"),
+                    "matched_from": raw,
+                    "status": st,
+                    "status_label": item.get("status_label", st),
+                    "toc_qty": item.get("toc_qty", 0),
+                    "pipeline_total": item.get("pipeline_total", 0),
+                    "ratio_pct": item.get("ratio_pct", 0),
+                    "requires_purchase_approval": st in ("GREEN", "WHITE"),
+                }
+        return None
+
 
 fg_reorder_service = FgReorderService()

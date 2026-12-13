@@ -737,6 +737,12 @@ def get_part_details(part_no):
             target_part_data["mrp"]["wip_categories"] = wip_res.get("categories", [])
         except Exception:
             pass
+        if str(branch or "PEPIPL").upper() == "PEPIPL":
+            try:
+                from fg_reorder_service import fg_reorder_service
+                target_part_data["fg_ryg"] = fg_reorder_service.get_fg_ryg_status_for_part(part_clean)
+            except Exception:
+                target_part_data["fg_ryg"] = None
         return jsonify(target_part_data)
         
     return jsonify({"error": "Part not found"}), 404
@@ -1403,8 +1409,23 @@ def get_part_intelligence(part_no):
             primary_plan = parts_planning_list[0] if parts_planning_list else {}
             mrp_rec = clean_db.get_mrp_for_part(part_clean) or {}
 
+            fg_ryg_info = None
+            if str(branch or company_id or "PEPIPL").upper() == "PEPIPL":
+                try:
+                    from fg_reorder_service import fg_reorder_service
+                    for p_item in parts_planning_list:
+                        p_ryg = fg_reorder_service.get_fg_ryg_status_for_part(p_item.get("part_no") or "")
+                        p_item["fg_ryg"] = p_ryg
+                        if p_ryg and p_ryg.get("requires_purchase_approval") and not fg_ryg_info:
+                            fg_ryg_info = p_ryg
+                    if not fg_ryg_info:
+                        fg_ryg_info = primary_plan.get("fg_ryg") or fg_reorder_service.get_fg_ryg_status_for_part(part_clean)
+                except Exception:
+                    fg_ryg_info = None
+
             return jsonify({
                 "part_no": part_clean,
+                "fg_ryg": fg_ryg_info,
                 "planning_summary": {
                     "part_no": part_clean,
                     "child_part_no": part_clean,
@@ -1507,6 +1528,21 @@ def get_part_intelligence(part_no):
     if primary_cb:
         plan["cut_blank"] = primary_cb
         plan["part_size"] = format_part_size_display(primary_cb)
+
+    if str(branch or company_id or "PEPIPL").upper() == "PEPIPL":
+        try:
+            from fg_reorder_service import fg_reorder_service
+            fg_ryg_info = None
+            for p_item in parts_list:
+                p_ryg = fg_reorder_service.get_fg_ryg_status_for_part(p_item.get("part_no") or p_item.get("child_part_no") or "")
+                p_item["fg_ryg"] = p_ryg
+                if p_ryg and p_ryg.get("requires_purchase_approval") and not fg_ryg_info:
+                    fg_ryg_info = p_ryg
+            if not fg_ryg_info:
+                fg_ryg_info = fg_reorder_service.get_fg_ryg_status_for_part(part_no)
+            data["fg_ryg"] = fg_ryg_info
+        except Exception:
+            data["fg_ryg"] = None
 
     return jsonify(data)
 
