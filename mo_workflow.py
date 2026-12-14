@@ -188,7 +188,7 @@ class MOWorkflowEngine:
         self.session.mount("http://", adapter)
         self._cached_mos = None
         self._cache_time = 0
-        self._cache_ttl = 5.0  # 5-second in-memory cache for ultra-fast page loads
+        self._cache_ttl = 60.0  # 60-second in-memory cache (invalidated on any MO mutation)
         self.erp_service = None
 
     def set_erp_service(self, erp_service):

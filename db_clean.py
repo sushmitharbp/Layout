@@ -21,7 +21,24 @@ _HTTP.mount("https://", HTTPAdapter(pool_connections=20, pool_maxsize=20))
 _HTTP.mount("http://", HTTPAdapter(pool_connections=20, pool_maxsize=20))
 
 _APP_MOS_CACHE = {}
-_APP_MOS_CACHE_TTL = 5.0
+_APP_MOS_CACHE_TTL = 60.0
+
+_PART_CACHE = {}
+_MRP_CACHE = {}
+_RM_CACHE = {}
+_ENTITY_CACHE_TTL = 60.0
+
+def _cache_get(store, key):
+    item = store.get(key)
+    if item and (time.time() - item[0]) < _ENTITY_CACHE_TTL:
+        return item[1], True
+    return None, False
+
+def _cache_set(store, key, val):
+    if len(store) > 500:
+        store.clear()
+    store[key] = (time.time(), val)
+    return val
 
 DEFAULT_SUPABASE_URL = "https://otqxytgeqijdszggxgif.supabase.co"
 DEFAULT_SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im90cXh5dGdlcWlqZHN6Z2d4Z2lmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA2NTA2MTYsImV4cCI6MjEwNjIyNjYxNn0.YY67ogTibPKhhYK3A3fAP4r7nAeQZsztT-YGZbrogJE"
@@ -143,41 +160,53 @@ def get_part(part_no, company_id=None):
     if not SUPABASE_URL or not SUPABASE_KEY or not part_no:
         return None
     part_clean = str(part_no).strip()
-    url = f"{SUPABASE_URL}/rest/v1/parts?part_no=eq.{part_clean}&limit=1"
-    rows = _safe_supabase_get(url, company_id=company_id)
-    if rows:
-        return rows[0]
+    cache_k = (part_clean.upper(), str(company_id or "").strip().upper())
+    cached_val, hit = _cache_get(_PART_CACHE, cache_k)
+    if hit:
+        return cached_val
 
-    # Try case-insensitive lookup
+    clean_alnum = re.sub(r'[^A-Z0-9]', '', part_clean.upper())
+    variants = []
+    for v in (part_clean, clean_alnum):
+        if v and v not in variants:
+            variants.append(v)
+    if clean_alnum and "ITEM" in clean_alnum:
+        if "ITEM0" in clean_alnum:
+            v_alt = clean_alnum.replace("ITEM0", "ITEM")
+        else:
+            v_alt = re.sub(r'ITEM(\d+)$', r'ITEM0\1', clean_alnum)
+        if v_alt not in variants:
+            variants.append(v_alt)
+
+    # Single fast 'in' query covering exact + normalized ITEM variants when no commas/parens break PostgREST
+    if variants and all("," not in v and "(" not in v and ")" not in v for v in variants):
+        in_list = ",".join(variants)
+        url_in = f"{SUPABASE_URL}/rest/v1/parts?part_no=in.({in_list})&limit=5"
+        rows = _safe_supabase_get(url_in, company_id=company_id)
+        if rows:
+            exact = next((r for r in rows if (r.get("part_no") or "").strip().upper() == part_clean.upper()), rows[0])
+            return _cache_set(_PART_CACHE, cache_k, exact)
+    else:
+        url = f"{SUPABASE_URL}/rest/v1/parts?part_no=eq.{part_clean}&limit=1"
+        rows = _safe_supabase_get(url, company_id=company_id)
+        if rows:
+            return _cache_set(_PART_CACHE, cache_k, rows[0])
+
+    # Case-insensitive fallback
     url_ilike = f"{SUPABASE_URL}/rest/v1/parts?part_no=ilike.{part_clean}&limit=1"
     rows = _safe_supabase_get(url_ilike, company_id=company_id)
     if rows:
-        return rows[0]
+        return _cache_set(_PART_CACHE, cache_k, rows[0])
 
-    # Try normalized alphanumeric match using fast exact 'in' query
-    clean_alnum = re.sub(r'[^A-Z0-9]', '', part_clean.upper())
     if clean_alnum:
-        variants = [clean_alnum]
-        if "ITEM" in clean_alnum:
-            if "ITEM0" in clean_alnum:
-                variants.append(clean_alnum.replace("ITEM0", "ITEM"))
-            else:
-                variants.append(re.sub(r'ITEM(\d+)$', r'ITEM0\1', clean_alnum))
-
-        in_list = ",".join(variants)
-        url_in = f"{SUPABASE_URL}/rest/v1/parts?part_no=in.({in_list})&limit=1"
-        rows = _safe_supabase_get(url_in, company_id=company_id)
-        if rows:
-            return rows[0]
-
         base_prefix = clean_alnum.split("ITEM")[0] if "ITEM" in clean_alnum else clean_alnum
         cand_rows = search_parts(base_prefix, limit=30, company_id=company_id)
         for r in cand_rows:
             r_alnum = re.sub(r'[^A-Z0-9]', '', (r.get("part_no") or "").upper())
             if r_alnum in variants:
-                return r
+                return _cache_set(_PART_CACHE, cache_k, r)
 
-    return None
+    return _cache_set(_PART_CACHE, cache_k, None)
 
 def get_parts_by_spec(grade=None, thickness=None, limit=60, company_id=None):
     """
@@ -203,6 +232,8 @@ def create_part(data):
     """
     if not SUPABASE_URL or not SUPABASE_KEY:
         return {"success": False, "error": "Database not configured"}
+    _PART_CACHE.clear()
+    _MRP_CACHE.clear()
 
     part_no = (data.get("part_no") or "").strip()
     if not part_no:
@@ -278,6 +309,8 @@ def update_part(data):
     """Updates an existing Part specification in public.parts table in Supabase."""
     if not SUPABASE_URL or not SUPABASE_KEY:
         return {"success": False, "error": "Database not configured"}
+    _PART_CACHE.clear()
+    _MRP_CACHE.clear()
 
     part_no = (data.get("part_no") or "").strip()
     if not part_no:
@@ -567,6 +600,8 @@ def create_rm(data):
     """
     if not SUPABASE_URL or not SUPABASE_KEY:
         return {"success": False, "error": "Database not configured"}
+    _PART_CACHE.clear()
+    _MRP_CACHE.clear()
     
     rm_code = (data.get("rm_code") or "").strip().upper()
     if not rm_code:
@@ -622,6 +657,8 @@ def update_rm(data):
     """Updates an existing Raw Material sheet record in public.rm table in Supabase."""
     if not SUPABASE_URL or not SUPABASE_KEY:
         return {"success": False, "error": "Database not configured"}
+    _PART_CACHE.clear()
+    _MRP_CACHE.clear()
 
     rm_code = (data.get("rm_code") or "").strip().upper()
     if not rm_code:
@@ -765,36 +802,47 @@ def get_mrp_for_part(part_no, month_year=None, company_id=None):
         return None
     
     part_clean = str(part_no).strip()
-    url = f"{SUPABASE_URL}/rest/v1/mrp?part_no=eq.{part_clean}"
-    if month_year:
-        url += f"&month_year=eq.{month_year}"
-    url += "&order=month_year.desc,updated_at.desc,id.desc&limit=1"
+    mrp_cache_k = (part_clean.upper(), str(month_year or "").strip(), str(company_id or "").strip().upper())
+    cached_mrp, mrp_hit = _cache_get(_MRP_CACHE, mrp_cache_k)
+    if mrp_hit:
+        return cached_mrp
+
+    clean_alnum = re.sub(r'[^A-Z0-9]', '', part_clean.upper())
+    variants = []
+    for v in (part_clean, clean_alnum):
+        if v and v not in variants:
+            variants.append(v)
+    if clean_alnum and "ITEM" in clean_alnum:
+        if "ITEM0" in clean_alnum:
+            v_alt = clean_alnum.replace("ITEM0", "ITEM")
+        else:
+            v_alt = re.sub(r'ITEM(\d+)$', r'ITEM0\1', clean_alnum)
+        if v_alt not in variants:
+            variants.append(v_alt)
 
     try:
-        rows = _safe_supabase_get(url, company_id=company_id) if (SUPABASE_URL and SUPABASE_KEY) else []
-        if not rows and SUPABASE_URL and SUPABASE_KEY:
-            # Case-insensitive
-            url_ilike = f"{SUPABASE_URL}/rest/v1/mrp?part_no=ilike.{part_clean}"
-            if month_year:
-                url_ilike += f"&month_year=eq.{month_year}"
-            url_ilike += "&order=month_year.desc,updated_at.desc,id.desc&limit=1"
-            rows = _safe_supabase_get(url_ilike, company_id=company_id)
+        rows = []
+        if SUPABASE_URL and SUPABASE_KEY:
+            if variants and all("," not in v and "(" not in v and ")" not in v for v in variants):
+                in_list = ",".join(variants)
+                v_url = f"{SUPABASE_URL}/rest/v1/mrp?part_no=in.({in_list})"
+                if month_year:
+                    v_url += f"&month_year=eq.{month_year}"
+                v_url += "&order=month_year.desc,updated_at.desc,id.desc&limit=5"
+                rows = _safe_supabase_get(v_url, company_id=company_id)
+            else:
+                url = f"{SUPABASE_URL}/rest/v1/mrp?part_no=eq.{part_clean}"
+                if month_year:
+                    url += f"&month_year=eq.{month_year}"
+                url += "&order=month_year.desc,updated_at.desc,id.desc&limit=1"
+                rows = _safe_supabase_get(url, company_id=company_id)
 
-        if not rows and SUPABASE_URL and SUPABASE_KEY:
-            # Try normalized alphanumeric match using fast exact 'in' query
-            clean_alnum = re.sub(r'[^A-Z0-9]', '', part_clean.upper())
-            variants = [clean_alnum]
-            if "ITEM" in clean_alnum:
-                if "ITEM0" in clean_alnum:
-                    variants.append(clean_alnum.replace("ITEM0", "ITEM"))
-                else:
-                    variants.append(re.sub(r'ITEM(\d+)$', r'ITEM0\1', clean_alnum))
-
-            in_list = ",".join(variants)
-            v_url = f"{SUPABASE_URL}/rest/v1/mrp?part_no=in.({in_list})&order=month_year.desc,updated_at.desc,id.desc&limit=5"
-            v_rows = _safe_supabase_get(v_url, company_id=company_id)
-            if v_rows:
-                rows = v_rows
+            if not rows:
+                url_ilike = f"{SUPABASE_URL}/rest/v1/mrp?part_no=ilike.{part_clean}"
+                if month_year:
+                    url_ilike += f"&month_year=eq.{month_year}"
+                url_ilike += "&order=month_year.desc,updated_at.desc,id.desc&limit=1"
+                rows = _safe_supabase_get(url_ilike, company_id=company_id)
 
         if not rows:
             sheet_rec = _get_sheet_mrp_data(part_clean)
@@ -807,7 +855,7 @@ def get_mrp_for_part(part_no, month_year=None, company_id=None):
                 base_qty_to_produce = max(0.0, monthly_sched - initial_stock)
                 effective_stock = initial_stock + total_produced_qty
                 balance_to_produce = max(0.0, base_qty_to_produce - total_produced_qty)
-                return {
+                return _cache_set(_MRP_CACHE, mrp_cache_k, {
                     "company_id": company_id or "PEPIPL",
                     "part_no": part_clean,
                     "month_year": sheet_rec.get("month_year", "2026-10"),
@@ -821,8 +869,8 @@ def get_mrp_for_part(part_no, month_year=None, company_id=None):
                     "parts_produced": total_produced_qty,
                     "balance_to_produce": balance_to_produce,
                     "remaining_quantity": balance_to_produce
-                }
-            return None
+                })
+            return _cache_set(_MRP_CACHE, mrp_cache_k, None)
 
         mrp_row = rows[0]
         actual_part_no = mrp_row.get("part_no") or part_clean
@@ -843,7 +891,7 @@ def get_mrp_for_part(part_no, month_year=None, company_id=None):
         # Card 3: Balance to Produce = max(0, Card 1 - Card 2)
         balance_to_produce = max(0.0, base_qty_to_produce - total_produced_qty)
 
-        return {
+        return _cache_set(_MRP_CACHE, mrp_cache_k, {
             **mrp_row,
             "initial_stock": initial_stock,
             "sheet_mo_produced": sheet_mo_qty,
@@ -856,7 +904,7 @@ def get_mrp_for_part(part_no, month_year=None, company_id=None):
             "parts_produced": total_produced_qty,
             "balance_to_produce": balance_to_produce,
             "remaining_quantity": balance_to_produce
-        }
+        })
     except Exception as e:
         logger.error(f"get_mrp_for_part exception: {e}")
         return None
@@ -917,6 +965,8 @@ def create_or_update_mrp(data):
     """
     if not SUPABASE_URL or not SUPABASE_KEY:
         return {"success": False, "error": "Database not configured"}
+    _PART_CACHE.clear()
+    _MRP_CACHE.clear()
 
     part_no = (data.get("part_no") or "").strip()
     if not part_no:
@@ -1026,6 +1076,8 @@ def bulk_import_mrp(rows, company_id=None, default_month_year=None):
     """
     if not SUPABASE_URL or not SUPABASE_KEY:
         return {"success": False, "error": "Database not configured"}
+    _PART_CACHE.clear()
+    _MRP_CACHE.clear()
 
     company_id = (company_id or "PEPIPL").strip().upper()
     default_month_year = _normalize_month_year(default_month_year, datetime.now().strftime("%Y-%m"))
@@ -1415,6 +1467,8 @@ def create_app_mo(data, company_id=None):
     """
     if not SUPABASE_URL or not SUPABASE_KEY:
         return {"success": False, "error": "Database not configured"}
+    _PART_CACHE.clear()
+    _MRP_CACHE.clear()
 
     if company_id:
         data["company_id"] = data.get("company_id") or company_id
@@ -1493,6 +1547,7 @@ def create_app_mo(data, company_id=None):
     if not ok:
         return {"success": False, "error": f"Failed to insert MO: {err}"}
     _APP_MOS_CACHE.clear()
+    _MRP_CACHE.clear()
 
     # 1. Deduct sheets from RM stock ONLY when already released/completed (pending/cancelled MOs are not made yet)
     mo_status_upper = str(record.get("status") or "").upper()
@@ -1530,6 +1585,7 @@ def update_app_mo_status(mo_no, current_stage=None, status=None, audit_entry=Non
         url = f"{SUPABASE_URL}/rest/v1/app_mo?mo_no=eq.{mo_no}"
         res = _HTTP.patch(url, headers=_get_headers(), json=patch_data, timeout=10)
         _APP_MOS_CACHE.clear()
+        _MRP_CACHE.clear()
         return res.status_code in (200, 204)
     except Exception as e:
         logger.error(f"update_app_mo_status exception: {e}")
@@ -1590,6 +1646,8 @@ def create_endbit_mo(data, company_id=None):
     """Create order cutting parts from an existing endbit batch with explicit ID and company_id"""
     if not SUPABASE_URL or not SUPABASE_KEY:
         return {"success": False, "error": "Database not configured"}
+    _PART_CACHE.clear()
+    _MRP_CACHE.clear()
     
     eb_mo_no = data.get("eb_mo_no") or f"EB-MO-{int(datetime.now().timestamp()) % 10000:04d}"
     endbit_id = data.get("endbit_id")
