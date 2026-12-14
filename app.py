@@ -650,6 +650,14 @@ def get_part_details(part_no):
             except Exception:
                 pass
 
+            fg_ryg_val = None
+            if str(branch or company_id or "PEPIPL").upper() == "PEPIPL":
+                try:
+                    from fg_reorder_service import fg_reorder_service
+                    fg_ryg_val = fg_reorder_service.get_fg_ryg_status_for_part(target_part_no or clean_base)
+                except Exception:
+                    fg_ryg_val = None
+
             return jsonify({
                 "base_part": clean_base,
                 "part_no": db_part.get("part_no"),
@@ -665,6 +673,7 @@ def get_part_details(part_no):
                 "matching_rms": matching_rms,
                 "wip_stock": wip_stock_val,
                 "wip_categories": wip_cats,
+                "fg_ryg": fg_ryg_val,
                 "mrp": {
                     "monthly_schedule": mrp_rec.get("monthly_schedule", 0),
                     "initial_stock": mrp_rec.get("initial_stock", mrp_rec.get("current_stock", 0)),
