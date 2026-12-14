@@ -1647,6 +1647,8 @@ function onRmErpChanged(rmCode) {
         document.getElementById("sheetSizeInput").value = "";
         const stripEl = document.getElementById("stripPerBlankInput");
         if (stripEl) stripEl.value = "";
+        window._lastComputedBaseBlanks = null;
+
         const offtakeEl = document.getElementById("offtakeInput");
         if (offtakeEl) offtakeEl.value = "";
         const quickStockEl = document.getElementById("rmStockBoxVal");
@@ -2153,6 +2155,8 @@ function recalculateTargetQtyFromLayout() {
             }
         }
     }
+
+    window._lastComputedBaseBlanks = p1Blanks;
 
     const offtakeEl = document.getElementById("offtakeInput");
     if (offtakeEl && p1Blanks > 1) {
@@ -3185,7 +3189,7 @@ async function submitCreateMo(e) {
     const basePartStrip = parseInt(document.getElementById("stripPerBlankInput")?.value) || 1;
     const sheetsNeeded = Math.max(1, parseFloat(document.getElementById("sheetsRequired")?.value) || 1);
 
-    let baseBlanks = window._basePartPlacedBlanks || 1;
+    let baseBlanks = window._basePartPlacedBlanks || window._lastComputedBaseBlanks || parseInt(document.getElementById("offtakeInput")?.value) || 1;
     if (currentCutOptResult?.parts_summary?.length > 0) {
         const bpMatch = currentCutOptResult.parts_summary.find(p => p.is_base || (p.part_no && basePartNo && p.part_no === basePartNo)) || currentCutOptResult.parts_summary[0];
         if (bpMatch && bpMatch.placed_qty) baseBlanks = bpMatch.placed_qty;
