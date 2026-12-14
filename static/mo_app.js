@@ -1061,6 +1061,7 @@ function resetPartModalFields() {
     const badgeText = document.getElementById("partDescBadgeText");
     if (badgeWrap) badgeWrap.style.display = "none";
     if (badgeText) badgeText.textContent = "";
+    updateMoFgRygPartBadge(null);
 
     // Reset technical specification inputs
     const basePartInput = document.getElementById("basePartInput");
@@ -1177,6 +1178,7 @@ function openCreateModal() {
     const badgeText = document.getElementById("partDescBadgeText");
     if (badgeWrap) badgeWrap.style.display = "none";
     if (badgeText) badgeText.textContent = "";
+    updateMoFgRygPartBadge(null);
     const partDropdown = document.getElementById("partDropdownResults");
     if (partDropdown) partDropdown.style.display = "none";
     
@@ -1280,6 +1282,7 @@ function closeCreateModal() {
     const badgeText = document.getElementById("partDescBadgeText");
     if (badgeWrap) badgeWrap.style.display = "none";
     if (badgeText) badgeText.textContent = "";
+    updateMoFgRygPartBadge(null);
     const partDropdown = document.getElementById("partDropdownResults");
     if (partDropdown) partDropdown.style.display = "none";
     hideRmAgentSuggestions();
@@ -1522,6 +1525,35 @@ async function selectPartForModal(partNo) {
     }
 }
 
+function updateMoFgRygPartBadge(fgRyg) {
+    const el = document.getElementById("moFgRygPartBadge");
+    if (!el) return;
+    if (!fgRyg || !fgRyg.status) {
+        el.style.display = "none";
+        el.textContent = "";
+        el.removeAttribute("title");
+        return;
+    }
+    const st = String(fgRyg.status).toUpperCase();
+    const styles = {
+        BLACK:  { bg: "#0f172a", color: "#ffffff", border: "#0f172a" },
+        RED:    { bg: "#fee2e2", color: "#b91c1c", border: "#fca5a5" },
+        YELLOW: { bg: "#fef9c3", color: "#854d0e", border: "#fde047" },
+        GREEN:  { bg: "#dcfce7", color: "#15803d", border: "#86efac" },
+        WHITE:  { bg: "#ffffff", color: "#334155", border: "#cbd5e1" }
+    }[st] || { bg: "#f1f5f9", color: "#475569", border: "#cbd5e1" };
+
+    const pct = (fgRyg.ratio_pct !== undefined && fgRyg.ratio_pct !== null) ? `${fgRyg.ratio_pct}%` : "";
+    const purTag = (st === "GREEN" || st === "WHITE") ? " • Purchase Approval" : "";
+    el.textContent = `FG: ${st}${pct ? ` (${pct}${purTag})` : purTag}`;
+    el.title = `FG RYG for ${fgRyg.part_no || "Part"}: ${fgRyg.pipeline_total ?? 0} / ${fgRyg.toc_qty ?? 0} Nos (${pct || st})`;
+    el.style.background = styles.bg;
+    el.style.color = styles.color;
+    el.style.borderColor = styles.border;
+    el.style.display = "inline-flex";
+    el.style.alignItems = "center";
+}
+
 function populatePartTechnicalFields(partData) {
     if (!partData) return;
 
@@ -1537,6 +1569,7 @@ function populatePartTechnicalFields(partData) {
         badgeText.textContent = desc ? `${partData.part_no} • ${desc}` : partData.part_no;
         badgeWrap.style.display = "inline-flex";
     }
+    updateMoFgRygPartBadge(partData.fg_ryg || null);
 
     // Cache the selected part's real blank specifications
     window._activeBasePartData = {
@@ -4486,6 +4519,7 @@ async function fetchAndDisplayIntelligence(partNo, rmCode, grade, thickness, len
         const intel = await res.json();
         if (!isReview) {
             currentIntelData = intel;
+            updateMoFgRygPartBadge(intel?.fg_ryg || selectedPartData?.fg_ryg || null);
             recalculateTargetQtyFromLayout();
         } else {
             reviewIntelData = intel;
