@@ -489,6 +489,26 @@ class MOWorkflowEngine:
                 except Exception:
                     pass
 
+        if not mo.get("erp_mo_number"):
+            trail = mo.get("audit_trail")
+            if isinstance(trail, str):
+                try:
+                    trail = json.loads(trail)
+                except Exception:
+                    trail = []
+            if isinstance(trail, list):
+                for entry in reversed(trail):
+                    if not isinstance(entry, dict):
+                        continue
+                    if entry.get("erp_mo_number"):
+                        mo["erp_mo_number"] = str(entry["erp_mo_number"]).strip()
+                        break
+                    rem = str(entry.get("remarks") or "")
+                    m_erp = re.search(r'\[ERP System MO #:\s*([^\]]+)\]', rem, re.IGNORECASE)
+                    if m_erp and m_erp.group(1).strip():
+                        mo["erp_mo_number"] = m_erp.group(1).strip()
+                        break
+
         # Standard layout parts, drawing, and sizes resolution
         # ONLY attach master layout drawings/parts for Standard layouts. Non-Standard layouts must not have extra images attached!
         is_mo_std = mo.get("is_standard_layout") is not False and str(mo.get("is_standard_layout", "")).lower() not in ("false", "0", "no")
