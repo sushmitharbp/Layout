@@ -7,6 +7,7 @@ if not hasattr(werkzeug, '__version__'):
         werkzeug.__version__ = "3.1.3"
 
 import os
+import gzip
 import json
 import re
 import time
@@ -15,6 +16,35 @@ from flask import Flask, render_template, request, jsonify, send_from_directory,
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "sheetlayout-super-secret-key-2026")
+
+
+@app.after_request
+def compress_response(response):
+    """Gzip-compress JSON/text responses >= 1KB when supported by client."""
+    try:
+        if (
+            response.status_code < 200
+            or response.status_code >= 300
+            or response.direct_passthrough
+            or "Content-Encoding" in response.headers
+            or "gzip" not in request.headers.get("Accept-Encoding", "").lower()
+        ):
+            return response
+        ct = (response.content_type or "").lower()
+        if not any(t in ct for t in ("application/json", "text/", "javascript")):
+            return response
+        data = response.get_data()
+        if len(data) < 1024:
+            return response
+        gz_data = gzip.compress(data, compresslevel=5)
+        if len(gz_data) < len(data):
+            response.set_data(gz_data)
+            response.headers["Content-Encoding"] = "gzip"
+            response.headers["Vary"] = "Accept-Encoding"
+            response.headers["Content-Length"] = str(len(gz_data))
+    except Exception:
+        pass
+    return response
 
 # Register Clean v2 Database & Workflow API Blueprint
 from api_clean_v2 import api_v2_bp
@@ -1727,7 +1757,33 @@ def list_mos():
     if company_id == "PEPI2":
         company_id = "PEI2"
     mos = MO_ENGINE.list_mos(role=role, stage=stage, status=status, company_id=company_id)
-    return jsonify(mos)
+    # Strip heavy base64 layout screenshots from list payload (41MB -> ~150KB); full image loads on /api/mo/<mo_number>
+    light_mos = []
+    for m in mos:
+        if not isinstance(m, dict):
+            continue
+        mc = dict(m)
+        doc_url = str(mc.get("layout_doc_url") or "")
+        if doc_url.startswith("data:image/"):
+            mc["has_layout_doc"] = True
+            mc["layout_doc_url"] = ""
+        trail = mc.get("audit_trail")
+        if isinstance(trail, list) and trail:
+            clean_trail = []
+            for entry in trail:
+                if not isinstance(entry, dict):
+                    clean_trail.append(entry)
+                    continue
+                ec = dict(entry)
+                meta = ec.get("meta")
+                if isinstance(meta, dict) and str(meta.get("layout_doc_url") or "").startswith("data:image/"):
+                    mc_meta = dict(meta)
+                    mc_meta["layout_doc_url"] = ""
+                    ec["meta"] = mc_meta
+                clean_trail.append(ec)
+            mc["audit_trail"] = clean_trail
+        light_mos.append(mc)
+    return jsonify(light_mos)
 
 
 @app.route("/api/mo/summary")

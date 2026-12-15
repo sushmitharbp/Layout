@@ -850,31 +850,49 @@ class MOWorkflowEngine:
             if self.use_supabase:
                 light_cols = "id,date,mo_no,rm_code,no_of_rm_sheets,parts_produced,parts_qty,endbits,endbit_weight,yield_pct,workflow_path,current_stage,status,remarks,created_at,updated_at,company_id,branch_code"
                 try:
+                    from concurrent.futures import ThreadPoolExecutor
                     page_size = 40
-                    offset = 0
-                    while True:
-                        res = self.session.get(
-                            f"{SUPABASE_URL}/rest/v1/app_mo?select=*&order=id.desc&limit={page_size}&offset={offset}",
+
+                    def _fetch_page(off):
+                        r = self.session.get(
+                            f"{SUPABASE_URL}/rest/v1/app_mo?select=*&order=id.desc&limit={page_size}&offset={off}",
                             headers=self._get_supabase_headers(),
                             timeout=15
                         )
-                        if res.status_code != 200:
-                            # Fallback to lightweight columns for this page if statement timeout occurs
-                            res = self.session.get(
-                                f"{SUPABASE_URL}/rest/v1/app_mo?select={light_cols}&order=id.desc&limit={page_size}&offset={offset}",
+                        if r.status_code != 200:
+                            r = self.session.get(
+                                f"{SUPABASE_URL}/rest/v1/app_mo?select={light_cols}&order=id.desc&limit={page_size}&offset={off}",
                                 headers=self._get_supabase_headers(),
                                 timeout=15
                             )
-                        if res.status_code == 200:
-                            batch = res.json() or []
-                            all_mos.extend(batch)
-                            fetched_from_supabase = True
-                            if len(batch) < page_size:
-                                break
-                            offset += page_size
-                        else:
-                            print(f"[MO Workflow] Supabase query error on app_mo offset={offset}: HTTP {res.status_code}")
-                            break
+                        return r.status_code, (r.json() or [] if r.status_code == 200 else [])
+
+                    st0, first_batch = _fetch_page(0)
+                    if st0 == 200:
+                        all_mos.extend(first_batch)
+                        fetched_from_supabase = True
+                        if len(first_batch) == page_size:
+                            # Fetch subsequent pages in parallel batches of 5
+                            next_off = page_size
+                            while True:
+                                offsets = [next_off + i * page_size for i in range(5)]
+                                with ThreadPoolExecutor(max_workers=5) as ex:
+                                    results = list(ex.map(_fetch_page, offsets))
+                                done = False
+                                for st_i, batch_i in results:
+                                    if st_i == 200 and batch_i:
+                                        all_mos.extend(batch_i)
+                                        if len(batch_i) < page_size:
+                                            done = True
+                                            break
+                                    else:
+                                        done = True
+                                        break
+                                if done:
+                                    break
+                                next_off += 5 * page_size
+                    else:
+                        print(f"[MO Workflow] Supabase query error on app_mo offset=0: HTTP {st0}")
                 except Exception as e:
                     print(f"[MO Workflow] Supabase query error on app_mo: {e}")
 
