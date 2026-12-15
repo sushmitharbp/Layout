@@ -2339,6 +2339,32 @@ function recalculateTargetQtyFromLayout() {
     if (manualInput) manualInput.value = computedTargetQty;
     if (targetQtyInput) targetQtyInput.value = computedTargetQty;
 
+    // 4b. Sync Yield % from actual physical blank area when not driven by 2D Cut Optimizer
+    if (!currentCutOptResult?.material_yield) {
+        const sL = parseFloat(record?.length || record?.sheet_length || document.getElementById("lengthInput")?.value || 0);
+        const sW = parseFloat(record?.width || record?.sheet_width || document.getElementById("widthInput")?.value || 0);
+        const sheetArea = sL * sW;
+        if (sheetArea > 0 && allLayoutParts.length > 0) {
+            let totalPartArea = 0;
+            let allParsed = true;
+            for (const lp of allLayoutParts) {
+                const dims = parseDimString(lp.size, 0);
+                if (dims.l > 0 && dims.w > 0) {
+                    totalPartArea += dims.l * dims.w * (lp.blanksPerSheet || 1);
+                } else {
+                    allParsed = false;
+                }
+            }
+            if (allParsed && totalPartArea > 0 && totalPartArea <= sheetArea * 1.02) {
+                const physYield = Math.min(100, (totalPartArea / sheetArea) * 100).toFixed(2);
+                const yInp = document.getElementById("yieldPctInput");
+                if (yInp && (!isStd || !yInp.value || yInp.value === "N/A")) {
+                    yInp.value = physYield;
+                }
+            }
+        }
+    }
+
     // 5. Update Current Plan Display Box
     const autoQtyVal = document.getElementById("autoTargetQtyDisplay");
     if (autoQtyVal) {
