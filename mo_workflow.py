@@ -668,6 +668,8 @@ class MOWorkflowEngine:
         now_iso = datetime.utcnow().isoformat() + "Z"
 
         mo_id = (mo_data.get("mo_number") or "").strip()
+        if mo_id and self.get_mo(mo_id):
+            mo_id = ""
         if not mo_id:
             try:
                 import db_clean as clean_db
