@@ -13396,7 +13396,8 @@ function renderSummaryView(data) {
                 return `
                     <tr>
                         <td>
-                            <div style="font-weight: 800; color: #0f172a;">${escapeHtml(row.mo_number || "-")}</div>
+                            ${row.erp_mo_number ? `<div style="font-weight: 800; color: #047857; font-size: 0.85rem; margin-bottom: 2px;"><strong>ERP: ${escapeHtml(row.erp_mo_number)}</strong></div>` : ""}
+                            <div style="font-weight: ${row.erp_mo_number ? '600' : '800'}; color: ${row.erp_mo_number ? '#475569' : '#0f172a'}; font-size: ${row.erp_mo_number ? '0.78rem' : '0.88rem'};">${escapeHtml(row.mo_number || "-")}</div>
                             <small class="text-muted">${escapeHtml(row.date || "")}${row.status ? ` • ${escapeHtml(row.status)}` : ""}</small>
                         </td>
                         <td style="min-width: 220px;">${partsHtml}</td>
@@ -13742,7 +13743,7 @@ async function printMoOrder(moOverride = null) {
 <html>
 <head>
 <meta charset="utf-8">
-<title>MO Print — ${escapeHtml(mo.mo_number || "Material Order")}</title>
+<title>MO Print — ${escapeHtml(mo.erp_mo_number || mo.mo_number || "Material Order")}</title>
 <style>
     @page { size: A4; margin: 12mm; }
     * { box-sizing: border-box; }
@@ -13789,7 +13790,8 @@ async function printMoOrder(moOverride = null) {
     <div class="header">
         <div>
             <h1>Material Order (MO) Production Sheet</h1>
-            <p>MO #: <strong>${escapeHtml(mo.mo_number || "-")}</strong>${mo.erp_mo_number ? ` &nbsp;|&nbsp; ERP MO #: <strong>${escapeHtml(mo.erp_mo_number)}</strong>` : ""}</p>
+            ${mo.erp_mo_number ? `<div style="margin-top: 4px; font-size: 15px; font-weight: 900; color: #047857;"><strong>ERP MO #: ${escapeHtml(mo.erp_mo_number)}</strong></div>` : ""}
+            <p>App MO #: <strong>${escapeHtml(mo.mo_number || "-")}</strong></p>
         </div>
         <div style="text-align: right;">
             <div><strong>Status:</strong> ${escapeHtml(mo.status || "-")}</div>
