@@ -573,14 +573,16 @@ function renderOrders() {
         return `
             <tr>
                 <td>
-                    <strong class="mo-id-badge">${escapeHtml(mo.mo_number)}</strong>
                     ${mo.erp_mo_number ? `
-                        <div style="margin-top: 3px;">
-                            <span style="background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; font-size: 0.72rem; font-weight: 700; padding: 1px 6px; border-radius: 4px; display: inline-flex; align-items: center; gap: 4px;" title="Live ERP System MO Number">
+                        <div style="margin-bottom: 3px;">
+                            <strong style="background: #ecfdf5; color: #047857; border: 1.5px solid #6ee7b7; font-size: 0.82rem; font-weight: 800; padding: 2px 8px; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px;" title="Live ERP System MO Number">
                                 <i class="fa-solid fa-hashtag"></i> ERP: ${escapeHtml(mo.erp_mo_number)}
-                            </span>
+                            </strong>
                         </div>
                     ` : ''}
+                    <div style="${mo.erp_mo_number ? 'font-size: 0.78rem; color: #475569;' : ''}">
+                        <strong class="mo-id-badge">${escapeHtml(mo.mo_number)}</strong>
+                    </div>
                     <div class="mo-date-subtext"><i class="fa-regular fa-calendar"></i> ${formatMoDate(mo.created_at)}</div>
                 </td>
                 <td>
@@ -1182,12 +1184,20 @@ function openCreateModal() {
     const partDropdown = document.getElementById("partDropdownResults");
     if (partDropdown) partDropdown.style.display = "none";
     
-    // Auto-generate sample MO number & enforce readonly
-    const randomMoNum = `MO-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    // Auto-generate sequential App MO number from backend & enforce readonly
     const moNumInput = document.getElementById("moNumber");
     if (moNumInput) {
-        moNumInput.value = randomMoNum;
+        const nextSeqFallback = `MO-${new Date().getFullYear()}-${String((Array.isArray(allOrders) ? allOrders.length : 0) + 1).padStart(4, "0")}`;
+        moNumInput.value = nextSeqFallback;
         moNumInput.readOnly = true;
+        fetch("/api/mo/next-number")
+            .then(r => r.ok ? r.json() : null)
+            .then(d => {
+                if (d && d.mo_number && moNumInput) {
+                    moNumInput.value = d.mo_number;
+                }
+            })
+            .catch(() => {});
     }
 
     // Reset auto-calculated & manual target quantity
@@ -1523,6 +1533,24 @@ async function selectPartForModal(partNo) {
     } catch (err) {
         console.error("Failed to load part details:", err);
     }
+}
+
+function formatFgRygBadgeHtml(fgRyg, extraStyle = "") {
+    if (!fgRyg || !fgRyg.status) return "";
+    const st = String(fgRyg.status).toUpperCase();
+    const styles = {
+        BLACK:  { bg: "#0f172a", color: "#ffffff", border: "#0f172a" },
+        RED:    { bg: "#fee2e2", color: "#b91c1c", border: "#fca5a5" },
+        YELLOW: { bg: "#fef9c3", color: "#854d0e", border: "#fde047" },
+        GREEN:  { bg: "#dcfce7", color: "#15803d", border: "#86efac" },
+        WHITE:  { bg: "#ffffff", color: "#334155", border: "#cbd5e1" }
+    }[st] || { bg: "#f1f5f9", color: "#475569", border: "#cbd5e1" };
+
+    const pct = (fgRyg.ratio_pct !== undefined && fgRyg.ratio_pct !== null) ? `${fgRyg.ratio_pct}%` : "";
+    const purTag = (st === "GREEN" || st === "WHITE") ? " • Purchase Approval" : "";
+    const title = `FG RYG for ${fgRyg.part_no || "Part"}: ${fgRyg.pipeline_total ?? 0} / ${fgRyg.toc_qty ?? 0} Nos (${pct || st})`;
+    const label = `FG: ${st}${pct ? ` (${pct}${purTag})` : purTag}`;
+    return `<span title="${escapeHtml(title)}" style="display: inline-flex; align-items: center; font-size: 0.72rem; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: ${styles.bg}; color: ${styles.color}; border: 1px solid ${styles.border}; line-height: 1.25; ${extraStyle}">${escapeHtml(label)}</span>`;
 }
 
 function updateMoFgRygPartBadge(fgRyg) {
@@ -3901,12 +3929,15 @@ function renderReviewPartDetails(mo) {
         }
 
         const isPrim = p.is_primary || idx === 0;
+        const pFgRyg = (mo.parts_fg_ryg && mo.parts_fg_ryg[pNo]) || (idx === 0 ? mo.fg_ryg : null);
+        const pFgRygHtml = formatFgRygBadgeHtml(pFgRyg);
 
         return `
             <tr>
                 <td>
                     <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                         <code class="review-part-code">${escapeHtml(pNo)}</code>
+                        ${pFgRygHtml}
                         ${isMulti ? `<span style="font-size: 0.68rem; font-weight: 700; padding: 1px 6px; border-radius: 4px; ${isPrim ? 'background: #e0f2fe; color: #0369a1;' : 'background: #f1f5f9; color: #64748b;'}">${isPrim ? '★ Part 1' : `Part ${idx + 1}`}</span>` : ''}
                     </div>
                     ${p.base_part && p.base_part !== pNo ? `<small class="text-muted" style="display: block; font-size: 0.72rem; margin-top: 2px;">Base: ${escapeHtml(p.base_part)}</small>` : ''}
@@ -3962,7 +3993,14 @@ function renderReviewPartDetails(mo) {
 }
 
 function renderReviewModal(mo) {
-    document.getElementById("reviewMoTitle").textContent = `${mo.mo_number} — ${mo.part_no}`;
+    const titleEl = document.getElementById("reviewMoTitle");
+    if (titleEl) {
+        const erpTopHtml = mo.erp_mo_number
+            ? `<div style="font-size: 1.05rem; font-weight: 900; color: #047857; margin-bottom: 3px;"><i class="fa-solid fa-hashtag"></i> ERP MO: ${escapeHtml(mo.erp_mo_number)}</div>`
+            : "";
+        const fgBadgeHtml = formatFgRygBadgeHtml(mo.fg_ryg, "vertical-align: middle;");
+        titleEl.innerHTML = `${erpTopHtml}<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;"><span>${escapeHtml(mo.mo_number)} — ${escapeHtml(mo.part_no || "")}</span>${fgBadgeHtml}</div>`;
+    }
     document.getElementById("reviewMoSubtitle").textContent = 
         `Base: ${mo.base_part || '-'} | RM ERP: ${mo.rm_erp || '-'} | Grade: ${resolveMoGrade(mo)}`;
 

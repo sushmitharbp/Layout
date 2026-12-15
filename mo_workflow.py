@@ -667,7 +667,14 @@ class MOWorkflowEngine:
         routing = self.evaluate_workflow_path(is_std, constraints_satisfied, yield_pct=yield_pct)
         now_iso = datetime.utcnow().isoformat() + "Z"
 
-        mo_id = mo_data.get("mo_number") or f"MO-{int(time.time())}"
+        mo_id = (mo_data.get("mo_number") or "").strip()
+        if not mo_id:
+            try:
+                import db_clean as clean_db
+                seq = int(clean_db.get_next_id("app_mo") or 1)
+                mo_id = f"MO-{datetime.utcnow().year}-{seq:04d}"
+            except Exception:
+                mo_id = f"MO-{int(time.time())}"
         
         audit_entry = {
             "action": "CREATED",

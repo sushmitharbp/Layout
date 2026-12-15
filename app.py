@@ -1698,6 +1698,23 @@ def get_mo_stats():
     return jsonify(MO_ENGINE.get_stats(company_id=company_id))
 
 
+@app.route("/api/mo/next-number")
+def get_next_mo_number():
+    """Return the next sequential App MO number (e.g. MO-2026-0202)."""
+    yr = datetime.now().year
+    next_num = 1
+    try:
+        next_num = int(clean_db.get_next_id("app_mo") or 1)
+    except Exception:
+        try:
+            mos = MO_ENGINE.list_mos(company_id="ALL")
+            max_id = max([int(m.get("id") or 0) for m in mos] + [len(mos)])
+            next_num = max_id + 1
+        except Exception:
+            next_num = 1
+    return jsonify({"mo_number": f"MO-{yr}-{next_num:04d}", "seq": next_num})
+
+
 @app.route("/api/mo/list")
 def list_mos():
     """List MOs with optional filters for role, stage, status, scoped by company_id"""
@@ -2074,6 +2091,33 @@ def get_mo_detail(mo_number):
                 mo["image_url"] = matched.get("image_url")
                 if not mo.get("layout_record"):
                     mo["layout_record"] = matched
+
+    # Attach live FG RYG status for PEPIPL MOs so all roles see it in View MO
+    mo_comp = str(mo.get("company_id") or mo.get("branch_code") or "PEPIPL").strip().upper()
+    if mo_comp == "PEPIPL":
+        try:
+            from fg_reorder_service import fg_reorder_service
+            parts_fg_ryg = {}
+            p_primary = mo.get("part_no") or mo.get("base_part") or ""
+            primary_ryg = fg_reorder_service.get_fg_ryg_status_for_part(p_primary) if p_primary else None
+            if p_primary and primary_ryg:
+                parts_fg_ryg[p_primary] = primary_ryg
+            raw_ps = mo.get("parts") or mo.get("parts_produced") or (mo.get("constraints_status") or {}).get("parts") or []
+            if isinstance(raw_ps, list):
+                for item in raw_ps:
+                    if isinstance(item, dict):
+                        ip = item.get("part_no") or item.get("child_part_no") or ""
+                        if ip and ip not in parts_fg_ryg:
+                            iryg = fg_reorder_service.get_fg_ryg_status_for_part(ip)
+                            if iryg:
+                                parts_fg_ryg[ip] = iryg
+                                if not primary_ryg:
+                                    primary_ryg = iryg
+            mo["fg_ryg"] = primary_ryg
+            mo["parts_fg_ryg"] = parts_fg_ryg
+        except Exception:
+            pass
+
     return jsonify(mo)
 
 
