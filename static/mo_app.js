@@ -275,6 +275,12 @@ function onGlobalUnitChanged(newUnit) {
     // Re-filter table
     renderOrders();
 
+    // Refresh Summary page if currently open
+    const sumSec = document.getElementById("summarySection");
+    if (sumSec && sumSec.style.display !== "none" && typeof loadSummaryData === "function") {
+        loadSummaryData();
+    }
+
     // If modal is open and has part selected, refresh RM options for new unit
     const partNo = document.getElementById("partNoInput")?.value?.trim();
     if (partNo && typeof selectPartForModal === "function") {

@@ -1694,7 +1694,9 @@ def get_mo_roles():
 @app.route("/api/mo/stats")
 def get_mo_stats():
     """Get pending counts for all departments filtered strictly by company_id"""
-    company_id = session.get("company_id") or request.args.get("company_id") or "PEPIPL"
+    company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
     return jsonify(MO_ENGINE.get_stats(company_id=company_id))
 
 
@@ -1721,7 +1723,9 @@ def list_mos():
     role = request.args.get("role")
     stage = request.args.get("stage")
     status = request.args.get("status")
-    company_id = session.get("company_id") or request.args.get("company_id") or "PEPIPL"
+    company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
     mos = MO_ENGINE.list_mos(role=role, stage=stage, status=status, company_id=company_id)
     return jsonify(mos)
 
@@ -1729,7 +1733,9 @@ def list_mos():
 @app.route("/api/mo/summary")
 def get_mo_summary():
     """Live MO Production & Material Yield Summary with per-MO RM weight, part weight, and yield %."""
-    company_id = session.get("company_id") or request.args.get("company_id") or "PEPIPL"
+    company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
     status_filter = (request.args.get("status") or "RELEASED").strip().upper()
     q = (request.args.get("q") or "").strip().lower()
     date_from = (request.args.get("date_from") or "").strip()[:10]
@@ -2631,7 +2637,9 @@ def get_endbits():
     grade = request.args.get("grade")
     mo = request.args.get("mo")
     q = request.args.get("q")
-    company_id = session.get("company_id") or request.args.get("company_id") or "PEPIPL"
+    company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
     endbits = MO_ENGINE.list_endbits(status=status, grade=grade, mo_number=mo, search=q, company_id=company_id)
     return jsonify(endbits)
 
@@ -2639,7 +2647,9 @@ def get_endbits():
 @app.route("/api/endbits/stats")
 def get_endbit_stats():
     """Get KPI summary statistics for the End Bits Store scoped by company_id"""
-    company_id = session.get("company_id") or request.args.get("company_id") or "PEPIPL"
+    company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
     stats = MO_ENGINE.get_endbit_stats(company_id=company_id)
     return jsonify(stats)
 
@@ -3062,7 +3072,9 @@ def search_parts_blank():
 @app.route("/api/db/tables")
 def get_db_tables():
     """Get real-time list of all 7 database tables with live row counts"""
-    company_id = session.get("company_id") or request.args.get("company_id") or "PEPIPL"
+    company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
     tables = MO_ENGINE.get_db_tables_overview()
     return jsonify({"tables": tables})
 
@@ -3073,7 +3085,9 @@ def get_db_table_records(table_name):
     page = request.args.get("page", 1)
     limit = request.args.get("limit", 25)
     query = request.args.get("q", "")
-    company_id = session.get("company_id") or request.args.get("company_id") or "PEPIPL"
+    company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
     data, err = MO_ENGINE.get_db_table_data(table_name, page=page, limit=limit, search_query=query)
     if err:
         return jsonify({"error": err}), 400
@@ -3093,7 +3107,9 @@ def export_mos():
     from_date = request.args.get("from_date")
     to_date = request.args.get("to_date")
     search = (request.args.get("q") or "").strip().lower()
-    company_id = session.get("company_id") or request.args.get("company_id") or "PEPIPL"
+    company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
 
     mos = MO_ENGINE.list_mos(role=role, stage=stage, status=status, company_id=company_id)
     if not status or status.strip().upper() != "CANCELLED":
@@ -3300,7 +3316,9 @@ def get_notifications_endpoint():
     role = session.get("role") or "shearing"
     limit = int(request.args.get("limit", 50))
     unread_only = request.args.get("unread_only", "").lower() in ("true", "1", "yes")
-    company_id = session.get("company_id") or request.args.get("company_id") or "PEPIPL"
+    company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
     res = MO_ENGINE.notification_engine.get_notifications_for_role(role, limit=limit, unread_only=unread_only, company_id=company_id)
     return jsonify(res)
 

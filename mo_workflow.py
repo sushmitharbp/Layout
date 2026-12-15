@@ -826,29 +826,48 @@ class MOWorkflowEngine:
             all_mos = self._cached_mos
         else:
             all_mos = []
+            fetched_from_supabase = False
             if self.use_supabase:
-                for tbl in ["app_mo"]:
-                    try:
+                light_cols = "id,date,mo_no,rm_code,no_of_rm_sheets,parts_produced,parts_qty,endbits,endbit_weight,yield_pct,workflow_path,current_stage,status,remarks,created_at,updated_at,company_id,branch_code"
+                try:
+                    page_size = 40
+                    offset = 0
+                    while True:
                         res = self.session.get(
-                            f"{SUPABASE_URL}/rest/v1/{tbl}?select=*&order=id.desc",
+                            f"{SUPABASE_URL}/rest/v1/app_mo?select=*&order=id.desc&limit={page_size}&offset={offset}",
                             headers=self._get_supabase_headers(),
-                            timeout=6
+                            timeout=15
                         )
+                        if res.status_code != 200:
+                            # Fallback to lightweight columns for this page if statement timeout occurs
+                            res = self.session.get(
+                                f"{SUPABASE_URL}/rest/v1/app_mo?select={light_cols}&order=id.desc&limit={page_size}&offset={offset}",
+                                headers=self._get_supabase_headers(),
+                                timeout=15
+                            )
                         if res.status_code == 200:
-                            all_mos = res.json()
+                            batch = res.json() or []
+                            all_mos.extend(batch)
+                            fetched_from_supabase = True
+                            if len(batch) < page_size:
+                                break
+                            offset += page_size
+                        else:
+                            print(f"[MO Workflow] Supabase query error on app_mo offset={offset}: HTTP {res.status_code}")
                             break
-                    except Exception as e:
-                        print(f"[MO Workflow] Supabase query error on {tbl}: {e}")
+                except Exception as e:
+                    print(f"[MO Workflow] Supabase query error on app_mo: {e}")
 
             # Supabase PostgreSQL is the primary database. Fall back to local backup only if Supabase is offline
-            if not all_mos:
+            if not fetched_from_supabase:
                 all_mos = self._load_local()
 
             for m in all_mos:
                 self._normalize_mo(m)
 
-            self._cached_mos = all_mos
-            self._cache_time = now
+            if fetched_from_supabase or not self.use_supabase:
+                self._cached_mos = all_mos
+                self._cache_time = now
 
         mos = all_mos
         if company_id:
