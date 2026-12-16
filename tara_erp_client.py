@@ -431,31 +431,55 @@ class TaraERPClient:
         else:
             raw_items = []
             headers = self._get_headers()
-            offset = 0
             page_limit = 500
-            while True:
-                url = f"{self.base_url}/Stock_Details/?limit={page_limit}&offset={offset}"
-                try:
-                    res = self.session.get(url, headers=headers, timeout=self.timeout)
-                    if res.status_code == 401:
-                        headers = {"Authorization": f"Bearer {self.get_access_token(force_refresh=True)}", "Accept": "application/json"}
-                        res = self.session.get(url, headers=headers, timeout=self.timeout)
-                    if res.status_code != 200:
-                        logger.warning(f"[Tara ERP] Stock_Details status {res.status_code}: {res.text[:200]}")
+
+            def _fetch_sd_page(off):
+                u = f"{self.base_url}/Stock_Details/?limit={page_limit}&offset={off}"
+                for attempt in range(3):
+                    try:
+                        r = self.session.get(u, headers=headers, timeout=self.timeout)
+                        if r.status_code == 401:
+                            h2 = {"Authorization": f"Bearer {self.get_access_token(force_refresh=True)}", "Accept": "application/json"}
+                            r = self.session.get(u, headers=h2, timeout=self.timeout)
+                        if r.status_code == 200:
+                            d = r.json()
+                            return True, (d.get("items") or []), bool(d.get("hasMore"))
+                        if r.status_code in (429, 502, 503, 504):
+                            time.sleep(0.4 * (attempt + 1))
+                            continue
                         break
-                    data = res.json()
-                    page_items = data.get("items", [])
-                    if not page_items:
-                        break
-                    raw_items.extend(page_items)
-                    if not data.get("hasMore") or len(page_items) < page_limit:
-                        break
-                    offset += page_limit
-                    if offset >= 100000:
-                        break
-                except Exception as e:
-                    logger.error(f"[Tara ERP] Stock_Details fetch error at offset {offset}: {e}")
-                    break
+                    except Exception as ex:
+                        if attempt < 2:
+                            time.sleep(0.4 * (attempt + 1))
+                            continue
+                        logger.error(f"[Tara ERP] Stock_Details fetch error at offset {off}: {ex}")
+                return False, [], False
+
+            ok0, items0, more0 = _fetch_sd_page(0)
+            if ok0 and items0:
+                raw_items.extend(items0)
+                if more0 and len(items0) == page_limit:
+                    from concurrent.futures import ThreadPoolExecutor
+                    next_off = page_limit
+                    with ThreadPoolExecutor(max_workers=4) as ex:
+                        while next_off < 100000:
+                            offs = [next_off + i * page_limit for i in range(4) if (next_off + i * page_limit) < 100000]
+                            if not offs:
+                                break
+                            batch_res = list(ex.map(_fetch_sd_page, offs))
+                            stop = False
+                            for ok_i, items_i, more_i in batch_res:
+                                if ok_i and items_i:
+                                    raw_items.extend(items_i)
+                                    if not more_i or len(items_i) < page_limit:
+                                        stop = True
+                                        break
+                                else:
+                                    stop = True
+                                    break
+                            if stop:
+                                break
+                            next_off += len(offs) * page_limit
 
             if raw_items:
                 self._stock_cache = raw_items
