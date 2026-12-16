@@ -71,10 +71,11 @@ class TaraERPClient:
         self._rm_cache_ts: float = 0.0
         self._cache_ttl = 60.0
 
-        # Cache for API 3: Stock_Details/ (TTL: 120s)
+        # Cache for API 3: Stock_Details/ (stale-while-revalidate: background refresh at 120s, hard TTL 600s)
         self._stock_cache: List[Dict[str, Any]] = []
         self._stock_cache_ts: float = 0.0
-        self._stock_cache_ttl = 120.0
+        self._stock_cache_ttl = 600.0
+        self._stock_cache_refreshing: bool = False
         self.session = requests.Session()
 
     def get_access_token(self, force_refresh: bool = False) -> str:
@@ -428,7 +429,17 @@ class TaraERPClient:
         now = time.time()
         if not force_refresh and self._stock_cache and (now - self._stock_cache_ts < self._stock_cache_ttl):
             raw_items = self._stock_cache
+            if (now - self._stock_cache_ts >= 120.0) and not self._stock_cache_refreshing:
+                import threading
+                def _bg_refresh():
+                    try:
+                        self.fetch_stock_details(force_refresh=True)
+                    except Exception:
+                        pass
+                threading.Thread(target=_bg_refresh, daemon=True).start()
         else:
+            if force_refresh:
+                self._stock_cache_refreshing = True
             raw_items = []
             headers = self._get_headers()
             page_limit = 500
@@ -481,9 +492,25 @@ class TaraERPClient:
                                 break
                             next_off += len(offs) * page_limit
 
-            if raw_items:
-                self._stock_cache = raw_items
-                self._stock_cache_ts = now
+            # Keep only non-zero stock rows in RAM (~5MB instead of ~95MB for 100k rows)
+            active_items = [
+                {
+                    "branch_code": x.get("branch_code"),
+                    "store_desc": x.get("store_desc"),
+                    "item_category_desc": x.get("item_category_desc"),
+                    "item_code": x.get("item_code"),
+                    "item_desc": x.get("item_desc"),
+                    "onhand_stock": x.get("onhand_stock"),
+                    "uom": x.get("uom"),
+                }
+                for x in raw_items
+                if float(x.get("onhand_stock") or 0) > 0
+            ]
+            if active_items or raw_items:
+                self._stock_cache = active_items
+                self._stock_cache_ts = time.time()
+                raw_items = active_items
+            self._stock_cache_refreshing = False
 
         req_branch = (branch_code or "").strip().upper()
         req_store = (store_filter or "").strip().lower()
