@@ -94,8 +94,16 @@ class TaraERPClient:
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
                 timeout=self.timeout
             )
+            if res.status_code in (429, 502, 503, 504):
+                time.sleep(0.8)
+                res = self.session.post(
+                    self.token_url,
+                    data={"grant_type": "client_credentials"},
+                    auth=(self.client_id, self.client_secret),
+                    timeout=self.timeout
+                )
             if res.status_code != 200:
-                raise RuntimeError(f"ERP Token error ({res.status_code}): {res.text}")
+                raise RuntimeError(f"ERP Token error ({res.status_code}): {str(res.text)[:200]}")
 
             payload = res.json()
             token = payload.get("access_token")
@@ -454,7 +462,22 @@ class TaraERPClient:
                             r = self.session.get(u, headers=h2, timeout=self.timeout)
                         if r.status_code == 200:
                             d = r.json()
-                            return True, (d.get("items") or []), bool(d.get("hasMore"))
+                            page_all = d.get("items") or []
+                            # Filter active stock per page immediately so 100k zero-stock dicts never accumulate in RAM
+                            active_page = [
+                                {
+                                    "branch_code": x.get("branch_code"),
+                                    "store_desc": x.get("store_desc"),
+                                    "item_category_desc": x.get("item_category_desc"),
+                                    "item_code": x.get("item_code"),
+                                    "item_desc": x.get("item_desc"),
+                                    "onhand_stock": x.get("onhand_stock"),
+                                    "uom": x.get("uom"),
+                                }
+                                for x in page_all
+                                if float(x.get("onhand_stock") or 0) > 0
+                            ]
+                            return True, active_page, len(page_all), bool(d.get("hasMore"))
                         if r.status_code in (429, 502, 503, 504):
                             time.sleep(0.4 * (attempt + 1))
                             continue
@@ -464,12 +487,12 @@ class TaraERPClient:
                             time.sleep(0.4 * (attempt + 1))
                             continue
                         logger.error(f"[Tara ERP] Stock_Details fetch error at offset {off}: {ex}")
-                return False, [], False
+                return False, [], 0, False
 
-            ok0, items0, more0 = _fetch_sd_page(0)
-            if ok0 and items0:
+            ok0, items0, raw_len0, more0 = _fetch_sd_page(0)
+            if ok0 and raw_len0 > 0:
                 raw_items.extend(items0)
-                if more0 and len(items0) == page_limit:
+                if more0 and raw_len0 == page_limit:
                     from concurrent.futures import ThreadPoolExecutor
                     next_off = page_limit
                     with ThreadPoolExecutor(max_workers=4) as ex:
@@ -479,10 +502,10 @@ class TaraERPClient:
                                 break
                             batch_res = list(ex.map(_fetch_sd_page, offs))
                             stop = False
-                            for ok_i, items_i, more_i in batch_res:
-                                if ok_i and items_i:
+                            for ok_i, items_i, raw_len_i, more_i in batch_res:
+                                if ok_i and raw_len_i > 0:
                                     raw_items.extend(items_i)
-                                    if not more_i or len(items_i) < page_limit:
+                                    if not more_i or raw_len_i < page_limit:
                                         stop = True
                                         break
                                 else:
@@ -492,24 +515,9 @@ class TaraERPClient:
                                 break
                             next_off += len(offs) * page_limit
 
-            # Keep only non-zero stock rows in RAM (~5MB instead of ~95MB for 100k rows)
-            active_items = [
-                {
-                    "branch_code": x.get("branch_code"),
-                    "store_desc": x.get("store_desc"),
-                    "item_category_desc": x.get("item_category_desc"),
-                    "item_code": x.get("item_code"),
-                    "item_desc": x.get("item_desc"),
-                    "onhand_stock": x.get("onhand_stock"),
-                    "uom": x.get("uom"),
-                }
-                for x in raw_items
-                if float(x.get("onhand_stock") or 0) > 0
-            ]
-            if active_items or raw_items:
-                self._stock_cache = active_items
+            if raw_items or ok0:
+                self._stock_cache = raw_items
                 self._stock_cache_ts = time.time()
-                raw_items = active_items
             self._stock_cache_refreshing = False
 
         req_branch = (branch_code or "").strip().upper()
