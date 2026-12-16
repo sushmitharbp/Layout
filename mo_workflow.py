@@ -902,6 +902,17 @@ class MOWorkflowEngine:
 
             for m in all_mos:
                 self._normalize_mo(m)
+                # Strip heavy base64 screenshots from list cache (~38MB RAM saved); get_mo() fetches full image on demand
+                if isinstance(m, dict):
+                    if str(m.get("layout_doc_url") or "").startswith("data:image/"):
+                        m["has_layout_doc"] = True
+                        m["layout_doc_url"] = ""
+                    tr = m.get("audit_trail")
+                    if isinstance(tr, list):
+                        for entry in tr:
+                            if isinstance(entry, dict) and isinstance(entry.get("meta"), dict):
+                                if str(entry["meta"].get("layout_doc_url") or "").startswith("data:image/"):
+                                    entry["meta"]["layout_doc_url"] = ""
 
             if fetched_from_supabase or not self.use_supabase:
                 self._cached_mos = all_mos
