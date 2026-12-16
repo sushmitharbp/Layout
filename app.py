@@ -1874,6 +1874,10 @@ def get_mo_summary():
         if (not t or not l or not w) and part_no:
             try:
                 db_p = clean_db.get_part(part_no, company_id=mo_comp)
+                if not db_p:
+                    cands = clean_db.search_parts(part_no, limit=5, company_id=mo_comp) or []
+                    p_up = str(part_no).strip().upper()
+                    db_p = next((c for c in cands if str(c.get("part_no") or "").strip().upper().startswith(p_up + "-")), None)
                 if db_p:
                     if strip_qty == 1.0:
                         sq_db = float(db_p.get("strip_per_blank_qty") or db_p.get("strip_qty") or 0)
@@ -2059,13 +2063,14 @@ def get_mo_summary():
                     calc_part_wt += p_item["part_weight_kg"]
 
         # Conserve physical mass: part weight can never exceed RM weight
+        has_missing_part_wt = any(pi.get("qty", 0) > 0 and pi.get("part_weight_kg", 0) <= 0 for pi in parts_list)
         if rm_weight_kg <= 0:
             if calc_part_wt > 0 and 0 < stored_yield <= 100:
                 rm_weight_kg = round(calc_part_wt / (stored_yield / 100.0), 2)
                 part_weight_kg = round(calc_part_wt, 2)
             else:
                 part_weight_kg = 0.0
-        elif calc_part_wt <= 0 or calc_part_wt > rm_weight_kg:
+        elif calc_part_wt <= 0 or calc_part_wt > rm_weight_kg or (has_missing_part_wt and 0 < stored_yield <= 100):
             if 0 < stored_yield <= 100:
                 part_weight_kg = round(rm_weight_kg * (stored_yield / 100.0), 2)
             else:
