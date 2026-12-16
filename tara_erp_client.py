@@ -273,6 +273,58 @@ class TaraERPClient:
                 aggregated[item_code]["total_stock_weight"] = round(aggregated[item_code]["available_sheets"] * weight_per_sheet, 3)
                 aggregated[item_code]["stores"][store_key] = aggregated[item_code]["stores"].get(store_key, 0.0) + avail_stock
 
+        # Supplement from API 3 (Stock_Details MAIN STORES RAW MATERIAL SHEET) for newly added RMs missing in rm_sheet_details
+        try:
+            sd_items = self.fetch_stock_details(
+                branch_code=None if req_branch == "ALL" else req_branch,
+                store_filter="MAIN STORE",
+                category_filter="RAW MATERIAL SHEET"
+            )
+            for it in sd_items:
+                item_code = str(it.get("item_code") or "").strip()
+                if not item_code:
+                    continue
+                extracted_grade = extract_grade_from_text(item_code) or extract_grade_from_text(it.get("item_desc") or "")
+                if target_grade and extracted_grade:
+                    if target_grade not in extracted_grade and extracted_grade not in target_grade:
+                        continue
+                nums = [float(x) for x in re.findall(r'(\d+(?:\.\d+)?)', item_code) if float(x) > 0]
+                if len(nums) < 3:
+                    nums = [float(x) for x in re.findall(r'(\d+(?:\.\d+)?)', str(it.get("item_desc") or "")) if float(x) > 0]
+                if len(nums) < 3:
+                    continue
+                sheet_thk = nums[0]
+                sheet_len = max(nums[1], nums[2])
+                sheet_wid = min(nums[1], nums[2])
+                if thickness is not None and abs(sheet_thk - float(thickness)) > 0.05:
+                    continue
+                avail_stock = float(it.get("onhand_stock") or 0.0)
+                weight_per_sheet = round((sheet_thk * sheet_len * sheet_wid * 7.85) / 1000000.0, 3)
+                br_code = str(it.get("branch_code") or "").strip().upper()
+                store_desc = str(it.get("store_desc") or "MAIN STORES").strip()
+                store_key = f"{store_desc} ({br_code})" if br_code else store_desc
+                if item_code not in aggregated:
+                    aggregated[item_code] = {
+                        "rm_code": item_code,
+                        "item_code": item_code,
+                        "item_desc": it.get("item_desc") or item_code,
+                        "shape_type": "Plate/Sheet/EndBit",
+                        "grade": extracted_grade or target_grade or "IRN",
+                        "thickness": sheet_thk,
+                        "length": sheet_len,
+                        "width": sheet_wid,
+                        "sheet_length": sheet_len,
+                        "sheet_width": sheet_wid,
+                        "weight_per_sheet": weight_per_sheet,
+                        "available_sheets": avail_stock,
+                        "total_stock_weight": round(avail_stock * weight_per_sheet, 3),
+                        "branch_code": br_code,
+                        "branch_name": "",
+                        "stores": {store_key: avail_stock}
+                    }
+        except Exception as e:
+            logger.warning(f"[Tara ERP] Stock_Details RM supplement error: {e}")
+
         results = list(aggregated.values())
         if not include_zero_stock:
             results = [r for r in results if r["available_sheets"] > 0]
@@ -399,7 +451,7 @@ class TaraERPClient:
                     if not data.get("hasMore") or len(page_items) < page_limit:
                         break
                     offset += page_limit
-                    if offset >= 25000:
+                    if offset >= 100000:
                         break
                 except Exception as e:
                     logger.error(f"[Tara ERP] Stock_Details fetch error at offset {offset}: {e}")
