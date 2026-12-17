@@ -1600,7 +1600,7 @@ def list_app_mos(status=None, stage=None, limit=50, company_id=None):
     cached = _APP_MOS_CACHE.get(cache_k)
     if cached and (now - cached[0]) < _APP_MOS_CACHE_TTL:
         return cached[1]
-    url = f"{SUPABASE_URL}/rest/v1/app_mo?select=*&order=id.desc&limit={limit}"
+    url = f"{SUPABASE_URL}/rest/v1/app_mo?select=id,date,mo_no,rm_code,no_of_rm_sheets,parts_produced,parts_qty,endbits,endbit_weight,yield_pct,workflow_path,current_stage,status,remarks,created_at,updated_at,company_id,branch_code&order=id.desc&limit={limit}"
     if status:
         url += f"&status=eq.{status}"
     if stage:

@@ -1938,10 +1938,20 @@ def get_mo_summary():
         sheets_used = float(mo.get("sheets_required") or mo.get("no_of_rm_sheets") or 1)
         stored_yield = float(mo.get("yield_pct") or 0)
 
-        # Compute RM sheet unit weight & total RM weight
+        # Compute RM sheet unit weight & total RM weight (use exact steel geometry first to avoid slow ERP calls)
         mo_comp = (mo.get("company_id") or mo.get("branch_code") or mo.get("branch")) or (company_id if company_id != "ALL" else "PEPIPL")
         wt_per_sheet = 0.0
-        if rm_erp and rm_erp != "-":
+        t = float(mo.get("thickness") or 0)
+        l = float(mo.get("length") or 0)
+        w = float(mo.get("width") or 0)
+        if t > 0 and l > 0 and w > 0:
+            wt_per_sheet = t * l * w * STEEL_DENSITY
+        else:
+            parsed = _parse_dims_from_str(rm_erp)
+            if parsed:
+                wt_per_sheet = parsed[0] * parsed[1] * parsed[2] * STEEL_DENSITY
+
+        if wt_per_sheet <= 0 and rm_erp and rm_erp != "-":
             rm_cache_k = (rm_erp, mo_comp)
             if rm_cache_k in rm_wt_cache:
                 wt_per_sheet = rm_wt_cache[rm_cache_k]
@@ -1953,16 +1963,6 @@ def get_mo_summary():
                 except Exception:
                     pass
                 rm_wt_cache[rm_cache_k] = wt_per_sheet
-        if wt_per_sheet <= 0:
-            t = float(mo.get("thickness") or 0)
-            l = float(mo.get("length") or 0)
-            w = float(mo.get("width") or 0)
-            if t > 0 and l > 0 and w > 0:
-                wt_per_sheet = t * l * w * STEEL_DENSITY
-            else:
-                parsed = _parse_dims_from_str(rm_erp)
-                if parsed:
-                    wt_per_sheet = parsed[0] * parsed[1] * parsed[2] * STEEL_DENSITY
 
         rm_weight_kg = round(wt_per_sheet * sheets_used, 2)
 
@@ -3479,4 +3479,19 @@ def erp_get_stock_details():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)
+else:
+    # Background pre-warm on Gunicorn/Render boot so first user clicks are instant
+    import threading
+    def _warm_caches_on_boot():
+        try:
+            time.sleep(1.0)
+            MO_ENGINE.list_mos()
+        except Exception:
+            pass
+        try:
+            from tara_erp_client import tara_erp_client
+            tara_erp_client.fetch_stock_details()
+        except Exception:
+            pass
+    threading.Thread(target=_warm_caches_on_boot, daemon=True).start()
 

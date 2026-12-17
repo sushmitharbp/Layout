@@ -188,7 +188,8 @@ class MOWorkflowEngine:
         self.session.mount("http://", adapter)
         self._cached_mos = None
         self._cache_time = 0
-        self._cache_ttl = 60.0  # 60-second in-memory cache (invalidated on any MO mutation)
+        self._cache_ttl = 300.0  # 5-minute in-memory cache with background refresh at 60s (invalidated on any MO mutation)
+        self._cache_refreshing = False
         self.erp_service = None
 
     def set_erp_service(self, erp_service):
@@ -844,6 +845,18 @@ class MOWorkflowEngine:
         now = time.time()
         if self._cached_mos is not None and (now - self._cache_time) < self._cache_ttl:
             all_mos = self._cached_mos
+            if (now - self._cache_time) >= 180.0 and not getattr(self, "_cache_refreshing", False):
+                import threading
+                self._cache_refreshing = True
+                def _bg_refresh_mos():
+                    try:
+                        self._cache_time = 0
+                        self.list_mos()
+                    except Exception:
+                        pass
+                    finally:
+                        self._cache_refreshing = False
+                threading.Thread(target=_bg_refresh_mos, daemon=True).start()
         else:
             all_mos = []
             fetched_from_supabase = False
