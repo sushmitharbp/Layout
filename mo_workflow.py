@@ -861,51 +861,47 @@ class MOWorkflowEngine:
             all_mos = []
             fetched_from_supabase = False
             if self.use_supabase:
+                # Use lightweight columns (~145KB instead of 41MB audit_trail base64 images) to save Render RAM & bandwidth
                 light_cols = "id,date,mo_no,rm_code,no_of_rm_sheets,parts_produced,parts_qty,endbits,endbit_weight,yield_pct,workflow_path,current_stage,status,remarks,created_at,updated_at,company_id,branch_code"
                 try:
-                    from concurrent.futures import ThreadPoolExecutor
-                    page_size = 40
-
-                    def _fetch_page(off):
-                        r = self.session.get(
-                            f"{SUPABASE_URL}/rest/v1/app_mo?select=*&order=id.desc&limit={page_size}&offset={off}",
+                    page_size = 200
+                    offset = 0
+                    while True:
+                        res = self.session.get(
+                            f"{SUPABASE_URL}/rest/v1/app_mo?select={light_cols}&order=id.desc&limit={page_size}&offset={offset}",
                             headers=self._get_supabase_headers(),
                             timeout=15
                         )
-                        if r.status_code != 200:
-                            r = self.session.get(
-                                f"{SUPABASE_URL}/rest/v1/app_mo?select={light_cols}&order=id.desc&limit={page_size}&offset={off}",
-                                headers=self._get_supabase_headers(),
-                                timeout=15
-                            )
-                        return r.status_code, (r.json() or [] if r.status_code == 200 else [])
-
-                    st0, first_batch = _fetch_page(0)
-                    if st0 == 200:
-                        all_mos.extend(first_batch)
-                        fetched_from_supabase = True
-                        if len(first_batch) == page_size:
-                            # Fetch subsequent pages in parallel batches of 5
-                            next_off = page_size
-                            while True:
-                                offsets = [next_off + i * page_size for i in range(5)]
-                                with ThreadPoolExecutor(max_workers=5) as ex:
-                                    results = list(ex.map(_fetch_page, offsets))
-                                done = False
-                                for st_i, batch_i in results:
-                                    if st_i == 200 and batch_i:
-                                        all_mos.extend(batch_i)
-                                        if len(batch_i) < page_size:
-                                            done = True
-                                            break
-                                    else:
-                                        done = True
-                                        break
-                                if done:
-                                    break
-                                next_off += 5 * page_size
-                    else:
-                        print(f"[MO Workflow] Supabase query error on app_mo offset=0: HTTP {st0}")
+                        if res.status_code == 200:
+                            batch = res.json() or []
+                            all_mos.extend(batch)
+                            fetched_from_supabase = True
+                            if len(batch) < page_size:
+                                break
+                            offset += page_size
+                        else:
+                            print(f"[MO Workflow] Supabase query error on app_mo offset={offset}: HTTP {res.status_code}")
+                            break
+                    # Attach erp_mo_number from lightweight erp_mo_reports (reference_no -> mo_doc_no)
+                    try:
+                        r_erp = self.session.get(
+                            f"{SUPABASE_URL}/rest/v1/erp_mo_reports?select=reference_no,mo_doc_no&order=id.desc&limit=500",
+                            headers=self._get_supabase_headers(),
+                            timeout=8
+                        )
+                        if r_erp.status_code == 200:
+                            erp_map = {}
+                            for er in (r_erp.json() or []):
+                                ref = str(er.get("reference_no") or "").strip()
+                                doc = str(er.get("mo_doc_no") or "").strip()
+                                if ref and doc and doc != ref and ref not in erp_map:
+                                    erp_map[ref] = doc
+                            for m in all_mos:
+                                m_no = str(m.get("mo_no") or m.get("mo_number") or "").strip()
+                                if m_no in erp_map:
+                                    m["erp_mo_number"] = erp_map[m_no]
+                    except Exception:
+                        pass
                 except Exception as e:
                     print(f"[MO Workflow] Supabase query error on app_mo: {e}")
 

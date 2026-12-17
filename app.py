@@ -3479,19 +3479,4 @@ def erp_get_stock_details():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)
-else:
-    # Background pre-warm on Gunicorn/Render boot so first user clicks are instant
-    import threading
-    def _warm_caches_on_boot():
-        try:
-            time.sleep(1.0)
-            MO_ENGINE.list_mos()
-        except Exception:
-            pass
-        try:
-            from tara_erp_client import tara_erp_client
-            tara_erp_client.fetch_stock_details()
-        except Exception:
-            pass
-    threading.Thread(target=_warm_caches_on_boot, daemon=True).start()
 

@@ -71,10 +71,10 @@ class TaraERPClient:
         self._rm_cache_ts: float = 0.0
         self._cache_ttl = 60.0
 
-        # Cache for API 3: Stock_Details/ (stale-while-revalidate: background refresh at 120s, hard TTL 600s)
+        # Cache for API 3: Stock_Details/ (stale-while-revalidate: background refresh at 10m, hard TTL 30m)
         self._stock_cache: List[Dict[str, Any]] = []
         self._stock_cache_ts: float = 0.0
-        self._stock_cache_ttl = 600.0
+        self._stock_cache_ttl = 1800.0
         self._stock_cache_refreshing: bool = False
         self.session = requests.Session()
 
@@ -437,7 +437,7 @@ class TaraERPClient:
         now = time.time()
         if not force_refresh and self._stock_cache and (now - self._stock_cache_ts < self._stock_cache_ttl):
             raw_items = self._stock_cache
-            if (now - self._stock_cache_ts >= 120.0) and not self._stock_cache_refreshing:
+            if (now - self._stock_cache_ts >= 600.0) and not self._stock_cache_refreshing:
                 import threading
                 def _bg_refresh():
                     try:
