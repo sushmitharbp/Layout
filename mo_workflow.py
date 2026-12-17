@@ -188,7 +188,7 @@ class MOWorkflowEngine:
         self.session.mount("http://", adapter)
         self._cached_mos = None
         self._cache_time = 0
-        self._cache_ttl = 300.0  # 5-minute in-memory cache with background refresh at 60s (invalidated on any MO mutation)
+        self._cache_ttl = 3600.0  # 1-hour in-memory cache (updated in-place on MO mutations to save Supabase egress)
         self._cache_refreshing = False
         self.erp_service = None
 
@@ -837,7 +837,9 @@ class MOWorkflowEngine:
             extra_data={"part_no": record.get("part_no"), "stage": first_stage}
         )
 
-        self._cached_mos = None  # Invalidate cache on new creation
+        if self._cached_mos is not None:
+            self._normalize_mo(record)
+            self._cached_mos.insert(0, record)
         return record
 
     def list_mos(self, role=None, stage=None, status=None, company_id=None):
@@ -845,18 +847,6 @@ class MOWorkflowEngine:
         now = time.time()
         if self._cached_mos is not None and (now - self._cache_time) < self._cache_ttl:
             all_mos = self._cached_mos
-            if (now - self._cache_time) >= 180.0 and not getattr(self, "_cache_refreshing", False):
-                import threading
-                self._cache_refreshing = True
-                def _bg_refresh_mos():
-                    try:
-                        self._cache_time = 0
-                        self.list_mos()
-                    except Exception:
-                        pass
-                    finally:
-                        self._cache_refreshing = False
-                threading.Thread(target=_bg_refresh_mos, daemon=True).start()
         else:
             all_mos = []
             fetched_from_supabase = False
@@ -3058,7 +3048,13 @@ class MOWorkflowEngine:
             json.dump(mos, f, indent=2)
 
     def _update_mo(self, mo):
-        self._cached_mos = None  # Invalidate cache on updates
+        if self._cached_mos is not None and isinstance(mo, dict):
+            mo_num = mo.get("mo_number") or mo.get("mo_no")
+            self._normalize_mo(mo)
+            for idx, existing in enumerate(self._cached_mos):
+                if (existing.get("mo_number") or existing.get("mo_no")) == mo_num:
+                    self._cached_mos[idx] = mo
+                    break
         if self.use_supabase:
             try:
                 mo_num = mo.get("mo_number") or mo.get("mo_no")

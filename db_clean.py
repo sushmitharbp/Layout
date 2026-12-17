@@ -21,12 +21,12 @@ _HTTP.mount("https://", HTTPAdapter(pool_connections=20, pool_maxsize=20))
 _HTTP.mount("http://", HTTPAdapter(pool_connections=20, pool_maxsize=20))
 
 _APP_MOS_CACHE = {}
-_APP_MOS_CACHE_TTL = 60.0
+_APP_MOS_CACHE_TTL = 1800.0
 
 _PART_CACHE = {}
 _MRP_CACHE = {}
 _RM_CACHE = {}
-_ENTITY_CACHE_TTL = 60.0
+_ENTITY_CACHE_TTL = 1800.0
 
 def _cache_get(store, key):
     item = store.get(key)

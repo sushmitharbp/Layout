@@ -119,8 +119,16 @@ def fetch_all_from_supabase():
         return None
 
 def load_data_store():
-    """Load data from Supabase if configured, otherwise fallback to local data_store.json"""
-    # 1. Try Supabase first
+    """Load local data_store.json first (0 Supabase egress on boot) unless PREFER_SUPABASE_LAYOUTS=1."""
+    if os.path.exists(DATA_FILE) and os.getenv("PREFER_SUPABASE_LAYOUTS", "").strip() != "1":
+        print(f"[Database] Loading local '{DATA_FILE}' (0 egress)...")
+        with open(DATA_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        data["stats"]["source"] = "Local data_store.json (Zero-Egress)"
+        print(f"[Database] Loaded {len(data.get('records', []))} records from local data store.")
+        return data, "local"
+
+    # Fallback / explicit override: fetch from Supabase
     if is_supabase_configured():
         print(f"[Database] Fetching layout records from Supabase ({SUPABASE_URL})...")
         supabase_data = fetch_all_from_supabase()
@@ -130,13 +138,10 @@ def load_data_store():
         else:
             print("[Database] Supabase returned 0 records or had error, falling back to local data_store.json...")
 
-    # 2. Local Fallback
-    print(f"[Database] Loading local '{DATA_FILE}'...")
     if os.path.exists(DATA_FILE):
         with open(DATA_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
         data["stats"]["source"] = "Local data_store.json (Offline)"
-        print(f"[Database] Loaded {len(data.get('records', []))} records from local data store.")
         return data, "local"
 
     raise FileNotFoundError(f"Neither Supabase nor local '{DATA_FILE}' could be loaded.")
