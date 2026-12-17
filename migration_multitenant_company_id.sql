@@ -91,14 +91,14 @@ CREATE INDEX IF NOT EXISTS idx_endbit_mo_company_id ON public.endbit_mo(company_
 
 
 -- 8. LAYOUT_RECORDS (NESTING RUNS / LEGACY CACHE)
-ALTER TABLE IF EXISTS public.layout_records 
-    ADD COLUMN IF NOT EXISTS company_id TEXT NOT NULL DEFAULT 'PEI2';
-
-UPDATE public.layout_records 
-    SET company_id = 'PEI2' 
-    WHERE company_id IS NULL OR company_id = '';
-
-CREATE INDEX IF NOT EXISTS idx_layout_records_company_id ON public.layout_records(company_id);
+DO $$
+BEGIN
+    IF to_regclass('public.layout_records') IS NOT NULL THEN
+        ALTER TABLE public.layout_records ADD COLUMN IF NOT EXISTS company_id TEXT NOT NULL DEFAULT 'PEI2';
+        UPDATE public.layout_records SET company_id = 'PEI2' WHERE company_id IS NULL OR company_id = '';
+        CREATE INDEX IF NOT EXISTS idx_layout_records_company_id ON public.layout_records(company_id);
+    END IF;
+END $$;
 
 
 -- 9. USER ACCOUNTS (public.app_users)

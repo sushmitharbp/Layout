@@ -40,8 +40,8 @@ def _cache_set(store, key, val):
     store[key] = (time.time(), val)
     return val
 
-DEFAULT_SUPABASE_URL = "https://otqxytgeqijdszggxgif.supabase.co"
-DEFAULT_SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im90cXh5dGdlcWlqZHN6Z2d4Z2lmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA2NTA2MTYsImV4cCI6MjEwNjIyNjYxNn0.YY67ogTibPKhhYK3A3fAP4r7nAeQZsztT-YGZbrogJE"
+DEFAULT_SUPABASE_URL = "https://twawjbhfehhykoxtlcaw.supabase.co"
+DEFAULT_SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InR3YXdqYmhmZWhoeWtveHRsY2F3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc0NjkxODMsImV4cCI6MjExMzA0NTE4M30.0z9MPEfLno6Wabc3z0jL_0sjWciMUTQpfbmH8Ka7Qiw"
 
 SUPABASE_URL = (os.getenv("SUPABASE_URL") or DEFAULT_SUPABASE_URL).strip().rstrip("/")
 SUPABASE_KEY = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY") or os.getenv("SUPABASE_ANON_KEY") or DEFAULT_SUPABASE_KEY).strip()
