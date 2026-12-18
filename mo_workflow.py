@@ -491,6 +491,12 @@ class MOWorkflowEngine:
                     pass
 
         if not mo.get("erp_mo_number"):
+            rem_top = str(mo.get("remarks") or "")
+            m_top = re.search(r'\[ERP System MO #:\s*([^\]]+)\]', rem_top, re.IGNORECASE)
+            if m_top and m_top.group(1).strip():
+                mo["erp_mo_number"] = m_top.group(1).strip()
+
+        if not mo.get("erp_mo_number"):
             trail = mo.get("audit_trail")
             if isinstance(trail, str):
                 try:
@@ -3079,6 +3085,12 @@ class MOWorkflowEngine:
                     patch_payload["workflow_path"] = mo.get("workflow_path")
                 if mo.get("remarks") or mo.get("notes"):
                     patch_payload["remarks"] = mo.get("remarks") or mo.get("notes")
+                erp_no = (mo.get("erp_mo_number") or "").strip()
+                if erp_no:
+                    cur_rem = str(patch_payload.get("remarks") or mo.get("remarks") or "").strip()
+                    tag = f"[ERP System MO #: {erp_no}]"
+                    if tag not in cur_rem:
+                        patch_payload["remarks"] = f"{cur_rem} {tag}".strip()
                 res = self.session.patch(
                     url, 
                     headers={**self._get_supabase_headers(), "Prefer": "return=representation"}, 
