@@ -1545,17 +1545,20 @@ function formatFgRygBadgeHtml(fgRyg, extraStyle = "") {
     if (!fgRyg || !fgRyg.status) return "";
     const st = String(fgRyg.status).toUpperCase();
     const styles = {
-        BLACK:  { bg: "#0f172a", color: "#ffffff", border: "#0f172a" },
-        RED:    { bg: "#fee2e2", color: "#b91c1c", border: "#fca5a5" },
-        YELLOW: { bg: "#fef9c3", color: "#854d0e", border: "#fde047" },
-        GREEN:  { bg: "#dcfce7", color: "#15803d", border: "#86efac" },
-        WHITE:  { bg: "#ffffff", color: "#334155", border: "#cbd5e1" }
+        BLACK:    { bg: "#0f172a", color: "#ffffff", border: "#0f172a" },
+        RED:      { bg: "#fee2e2", color: "#b91c1c", border: "#fca5a5" },
+        YELLOW:   { bg: "#fef9c3", color: "#854d0e", border: "#fde047" },
+        GREEN:    { bg: "#dcfce7", color: "#15803d", border: "#86efac" },
+        WHITE:    { bg: "#ffffff", color: "#334155", border: "#cbd5e1" },
+        STRANGER: { bg: "#f3e8ff", color: "#6b21a8", border: "#d8b4fe" }
     }[st] || { bg: "#f1f5f9", color: "#475569", border: "#cbd5e1" };
 
     const pct = (fgRyg.ratio_pct !== undefined && fgRyg.ratio_pct !== null) ? `${fgRyg.ratio_pct}%` : "";
     const purTag = (st === "GREEN" || st === "WHITE") ? " • Purchase Approval" : "";
-    const title = `FG RYG for ${fgRyg.part_no || "Part"}: ${fgRyg.pipeline_total ?? 0} / ${fgRyg.toc_qty ?? 0} Nos (${pct || st})`;
-    const label = `FG: ${st}${pct ? ` (${pct}${purTag})` : purTag}`;
+    const title = st === "STRANGER"
+        ? `FG RYG for ${fgRyg.part_no || "Part"}: Stranger (Not in FG RYG Norms)`
+        : `FG RYG for ${fgRyg.part_no || "Part"}: ${fgRyg.pipeline_total ?? 0} / ${fgRyg.toc_qty ?? 0} Nos (${pct || st})`;
+    const label = st === "STRANGER" ? "FG: STRANGER" : `FG: ${st}${pct ? ` (${pct}${purTag})` : purTag}`;
     return `<span title="${escapeHtml(title)}" style="display: inline-flex; align-items: center; font-size: 0.72rem; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: ${styles.bg}; color: ${styles.color}; border: 1px solid ${styles.border}; line-height: 1.25; ${extraStyle}">${escapeHtml(label)}</span>`;
 }
 
@@ -1570,17 +1573,20 @@ function updateMoFgRygPartBadge(fgRyg) {
     }
     const st = String(fgRyg.status).toUpperCase();
     const styles = {
-        BLACK:  { bg: "#0f172a", color: "#ffffff", border: "#0f172a" },
-        RED:    { bg: "#fee2e2", color: "#b91c1c", border: "#fca5a5" },
-        YELLOW: { bg: "#fef9c3", color: "#854d0e", border: "#fde047" },
-        GREEN:  { bg: "#dcfce7", color: "#15803d", border: "#86efac" },
-        WHITE:  { bg: "#ffffff", color: "#334155", border: "#cbd5e1" }
+        BLACK:    { bg: "#0f172a", color: "#ffffff", border: "#0f172a" },
+        RED:      { bg: "#fee2e2", color: "#b91c1c", border: "#fca5a5" },
+        YELLOW:   { bg: "#fef9c3", color: "#854d0e", border: "#fde047" },
+        GREEN:    { bg: "#dcfce7", color: "#15803d", border: "#86efac" },
+        WHITE:    { bg: "#ffffff", color: "#334155", border: "#cbd5e1" },
+        STRANGER: { bg: "#f3e8ff", color: "#6b21a8", border: "#d8b4fe" }
     }[st] || { bg: "#f1f5f9", color: "#475569", border: "#cbd5e1" };
 
     const pct = (fgRyg.ratio_pct !== undefined && fgRyg.ratio_pct !== null) ? `${fgRyg.ratio_pct}%` : "";
     const purTag = (st === "GREEN" || st === "WHITE") ? " • Purchase Approval" : "";
-    el.textContent = `FG: ${st}${pct ? ` (${pct}${purTag})` : purTag}`;
-    el.title = `FG RYG for ${fgRyg.part_no || "Part"}: ${fgRyg.pipeline_total ?? 0} / ${fgRyg.toc_qty ?? 0} Nos (${pct || st})`;
+    el.textContent = st === "STRANGER" ? "FG: STRANGER" : `FG: ${st}${pct ? ` (${pct}${purTag})` : purTag}`;
+    el.title = st === "STRANGER"
+        ? `FG RYG for ${fgRyg.part_no || "Part"}: Stranger (Not in FG RYG Norms)`
+        : `FG RYG for ${fgRyg.part_no || "Part"}: ${fgRyg.pipeline_total ?? 0} / ${fgRyg.toc_qty ?? 0} Nos (${pct || st})`;
     el.style.background = styles.bg;
     el.style.color = styles.color;
     el.style.borderColor = styles.border;

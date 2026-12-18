@@ -485,7 +485,16 @@ class FgReorderService:
         # Quick check against FG_INHOUSE_NORMS before hitting API
         norm_keys = {_norm_part_code(n["part_no"]) for n in FG_INHOUSE_NORMS}
         if not any(c in norm_keys for c in candidates):
-            return None
+            return {
+                "part_no": base or raw,
+                "matched_from": raw,
+                "status": "STRANGER",
+                "status_label": "STRANGER (Not in FG RYG)",
+                "toc_qty": 0,
+                "pipeline_total": 0,
+                "ratio_pct": None,
+                "requires_purchase_approval": False,
+            }
 
         data = self.get_fg_ryg_data()
         for item in data.get("items") or []:
