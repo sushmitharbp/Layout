@@ -840,7 +840,8 @@ class MOWorkflowEngine:
             sender_role=created_by_role,
             sender_name=ROLES.get(created_by_role, {}).get("name", "Shearing"),
             priority="normal",
-            extra_data={"part_no": record.get("part_no"), "stage": first_stage}
+            extra_data={"part_no": record.get("part_no"), "stage": first_stage},
+            company_id=record.get("company_id") or record.get("branch_code")
         )
 
         if self._cached_mos is not None:
@@ -1085,7 +1086,8 @@ class MOWorkflowEngine:
                 sender_role=role,
                 sender_name=role_info.get("name", role),
                 priority="normal",
-                extra_data={"part_no": mo.get("part_no"), "stage": "PURCHASE"}
+                extra_data={"part_no": mo.get("part_no"), "stage": "PURCHASE"},
+                company_id=mo.get("company_id") or mo.get("branch_code")
             )
         elif next_stage == "ERP":
             prev_name = role_info.get("name", role)
@@ -1098,7 +1100,8 @@ class MOWorkflowEngine:
                 sender_role=role,
                 sender_name=prev_name,
                 priority="normal",
-                extra_data={"part_no": mo.get("part_no"), "stage": "ERP"}
+                extra_data={"part_no": mo.get("part_no"), "stage": "ERP"},
+                company_id=mo.get("company_id") or mo.get("branch_code")
             )
         elif next_stage == "COMPLETED":
             erp_tag = f" (ERP MO: {mo.get('erp_mo_number')})" if mo.get("erp_mo_number") else ""
@@ -1111,7 +1114,8 @@ class MOWorkflowEngine:
                 sender_role=role,
                 sender_name=role_info.get("name", role),
                 priority="success",
-                extra_data={"part_no": mo.get("part_no"), "erp_mo_number": mo.get("erp_mo_number"), "stage": "COMPLETED"}
+                extra_data={"part_no": mo.get("part_no"), "erp_mo_number": mo.get("erp_mo_number"), "stage": "COMPLETED"},
+                company_id=mo.get("company_id") or mo.get("branch_code")
             )
 
         return mo, None
@@ -1642,7 +1646,8 @@ class MOWorkflowEngine:
             sender_role=role,
             sender_name=ROLES.get(role, {}).get("name", "ERP Team"),
             priority="success",
-            extra_data={"part_no": mo.get("part_no"), "erp_mo_number": mo.get("erp_mo_number"), "stage": "COMPLETED"}
+            extra_data={"part_no": mo.get("part_no"), "erp_mo_number": mo.get("erp_mo_number"), "stage": "COMPLETED"},
+            company_id=mo.get("company_id") or mo.get("branch_code")
         )
 
         return mo, summary
@@ -2495,7 +2500,8 @@ class MOWorkflowEngine:
             sender_role=created_by_role,
             sender_name=ROLES.get(created_by_role, {}).get("name", "Shearing"),
             priority="normal",
-            extra_data={"part_no": mo_record.get("part_no"), "stage": "ERP", "is_endbit": True}
+            extra_data={"part_no": mo_record.get("part_no"), "stage": "ERP", "is_endbit": True},
+            company_id=mo_record.get("company_id") or mo_record.get("branch_code")
         )
 
         return mo_record, None
@@ -2527,11 +2533,18 @@ class MOWorkflowEngine:
             "total_weight_kg": round(total_weight_kg, 2)
         }
 
-    def get_db_tables_overview(self):
-        """Returns metadata and exact real-time row counts for all database tables (cached 120s, parallel fetch)"""
+    def get_db_tables_overview(self, company_id=None):
+        """Returns metadata and exact real-time row counts for all database tables (cached 120s per company, parallel fetch)"""
+        cid = (company_id or "").strip().upper()
+        if cid == "PEPI2":
+            cid = "PEI2"
+        cache_key = cid or "ALL"
         now = time.time()
-        if hasattr(self, "_db_tables_cache") and (now - getattr(self, "_db_tables_cache_time", 0)) < 120.0:
-            return self._db_tables_cache
+        cache_map = getattr(self, "_db_tables_cache_by_co", None)
+        if isinstance(cache_map, dict) and cache_key in cache_map:
+            cached_ts, cached_val = cache_map[cache_key]
+            if (now - cached_ts) < 120.0:
+                return cached_val
 
         headers = {**self._get_supabase_headers(), "Range": "0-0", "Prefer": "count=exact"}
 
@@ -2539,7 +2552,11 @@ class MOWorkflowEngine:
             if not self.use_supabase:
                 return tbl_id, 0
             try:
-                res = self.session.get(f"{SUPABASE_URL}/rest/v1/{tbl_id}?limit=1", headers=headers, timeout=2.0)
+                base_u = f"{SUPABASE_URL}/rest/v1/{tbl_id}?limit=1"
+                u = f"{base_u}&company_id=eq.{cid}" if (cid and cid != "ALL") else base_u
+                res = self.session.get(u, headers=headers, timeout=2.5)
+                if res.status_code == 400 and u != base_u:
+                    res = self.session.get(base_u, headers=headers, timeout=2.5)
                 cr = res.headers.get("content-range")
                 if cr and "/" in cr:
                     part = cr.split("/")[1]
@@ -2569,12 +2586,13 @@ class MOWorkflowEngine:
                 "description": cfg["description"],
                 "count": counts.get(tbl_id, 0)
             })
-        self._db_tables_cache = tables
-        self._db_tables_cache_time = now
+        if not isinstance(getattr(self, "_db_tables_cache_by_co", None), dict):
+            self._db_tables_cache_by_co = {}
+        self._db_tables_cache_by_co[cache_key] = (now, tables)
         return tables
 
-    def get_db_table_data(self, table_name, page=1, limit=25, search_query=None):
-        """Fetch paginated rows from Supabase table or local store with search filter"""
+    def get_db_table_data(self, table_name, page=1, limit=25, search_query=None, company_id=None):
+        """Fetch paginated rows from Supabase table or local store with search and company filter"""
         if table_name not in DB_TABLES_CONFIG:
             return None, f"Unknown database table: {table_name}"
 
@@ -2590,19 +2608,26 @@ class MOWorkflowEngine:
             "Prefer": "count=exact"
         }
 
-        url = f"{SUPABASE_URL}/rest/v1/{table_name}?select=*"
+        base_url = f"{SUPABASE_URL}/rest/v1/{table_name}?select=*"
         if search_query and search_query.strip():
             sq = search_query.strip()
             search_fields = cfg.get("search_fields", [])
             if search_fields:
                 or_clause = ",".join([f"{f}.ilike.*{sq}*" for f in search_fields])
-                url += f"&or=({or_clause})"
+                base_url += f"&or=({or_clause})"
 
         sort_col = cfg.get("default_sort", "id.desc")
-        url += f"&order={sort_col}"
+        base_url += f"&order={sort_col}"
+
+        cid = (company_id or "").strip().upper()
+        if cid == "PEPI2":
+            cid = "PEI2"
+        url = f"{base_url}&company_id=eq.{cid}" if (cid and cid != "ALL") else base_url
 
         try:
             res = self.session.get(url, headers=headers, timeout=8)
+            if res.status_code == 400 and url != base_url:
+                res = self.session.get(base_url, headers=headers, timeout=8)
             rows = res.json() if res.status_code in (200, 206) else []
             cr = res.headers.get("content-range")
             total_count = int(cr.split("/")[1]) if (cr and "/" in cr and cr.split("/")[1].isdigit()) else len(rows)
@@ -2707,7 +2732,8 @@ class MOWorkflowEngine:
             sender_role=role,
             sender_name=role_label,
             priority="urgent",
-            extra_data={"part_no": mo.get("part_no"), "reason": reason, "stage": current_stage}
+            extra_data={"part_no": mo.get("part_no"), "reason": reason, "stage": current_stage},
+            company_id=mo.get("company_id") or mo.get("branch_code")
         )
 
         return mo, None
@@ -2932,7 +2958,8 @@ class MOWorkflowEngine:
             sender_role=role,
             sender_name=role_label,
             priority="normal",
-            extra_data={"part_no": mo.get("part_no"), "reason": clean_reason}
+            extra_data={"part_no": mo.get("part_no"), "reason": clean_reason},
+            company_id=mo.get("company_id") or mo.get("branch_code")
         )
 
         return mo, None
@@ -3011,7 +3038,8 @@ class MOWorkflowEngine:
             sender_role="shearing",
             sender_name=ROLES.get("shearing", {}).get("name", "Shearing"),
             priority="normal",
-            extra_data={"part_no": mo.get("part_no"), "stage": target_stage}
+            extra_data={"part_no": mo.get("part_no"), "stage": target_stage},
+            company_id=mo.get("company_id") or mo.get("branch_code")
         )
 
         return mo, None

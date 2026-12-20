@@ -445,11 +445,17 @@ class TaraERPClient:
                     except Exception:
                         pass
                 threading.Thread(target=_bg_refresh, daemon=True).start()
+        elif not force_refresh and self._stock_cache_refreshing:
+            # Another thread (e.g. boot pre-warmer) is already fetching Stock_Details; avoid duplicate 48s fetch
+            raw_items = self._stock_cache or []
         else:
-            if force_refresh:
-                self._stock_cache_refreshing = True
+            self._stock_cache_refreshing = True
             raw_items = []
-            headers = self._get_headers()
+            try:
+                headers = self._get_headers()
+            except Exception:
+                self._stock_cache_refreshing = False
+                headers = {}
             page_limit = 500
 
             def _fetch_sd_page(off):

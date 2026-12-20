@@ -200,15 +200,25 @@ class FgReorderService:
         page_limit = 500
         for _ in range(max_pages):
             url = f"{tara_erp_client.base_url}/Stock_Details/?q={q_filter}&limit={page_limit}&offset={offset}"
-            res = tara_erp_client.session.get(url, headers=headers, timeout=15)
-            if res.status_code == 401:
-                headers = {
-                    "Authorization": f"Bearer {tara_erp_client.get_access_token(force_refresh=True)}",
-                    "Accept": "application/json"
-                }
+            res = None
+            for attempt in range(3):
                 res = tara_erp_client.session.get(url, headers=headers, timeout=15)
-            if res.status_code != 200:
-                raise RuntimeError(f"Tara ERP Stock_Details HTTP {res.status_code}: {res.text[:200]}")
+                if res.status_code == 401:
+                    headers = {
+                        "Authorization": f"Bearer {tara_erp_client.get_access_token(force_refresh=True)}",
+                        "Accept": "application/json"
+                    }
+                    res = tara_erp_client.session.get(url, headers=headers, timeout=15)
+                if res.status_code in (429, 502, 503, 504) and attempt < 2:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                break
+            if res is None or res.status_code != 200:
+                status = res.status_code if res is not None else "unknown"
+                body = (res.text or "").strip() if res is not None else ""
+                if "<html" in body.lower() or "<!doctype" in body.lower():
+                    raise RuntimeError(f"Tara ERP Stock_Details temporarily unavailable (HTTP {status}). Please retry in a moment.")
+                raise RuntimeError(f"Tara ERP Stock_Details HTTP {status}: {body[:200]}")
             data = res.json()
             page_items = data.get("items", [])
             if not page_items:
@@ -239,10 +249,16 @@ class FgReorderService:
             {"item_category_desc": "SHOT BLASTING CHILD STOCK", "branch_code": "PEPIPL", "onhand_stock": {"$gt": 0}},
         ]
         raw_items: List[Dict[str, Any]] = []
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(self._query_stock_details, q, headers) for q in queries]
             # First future (FINISHED GOODS) is primary; secondary ones shouldn't fail the whole request
-            raw_items.extend(futures[0].result())
+            try:
+                raw_items.extend(futures[0].result())
+            except Exception as pri_err:
+                if self._fg_stock_cache is not None:
+                    logger.warning(f"FG RYG primary Stock_Details query failed ({pri_err}); returning cached stock.")
+                    return self._fg_stock_cache
+                raise
             for f in futures[1:]:
                 try:
                     raw_items.extend(f.result())

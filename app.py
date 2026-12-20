@@ -25,7 +25,6 @@ def compress_response(response):
         if (
             response.status_code < 200
             or response.status_code >= 300
-            or response.direct_passthrough
             or "Content-Encoding" in response.headers
             or "gzip" not in request.headers.get("Accept-Encoding", "").lower()
         ):
@@ -33,6 +32,11 @@ def compress_response(response):
         ct = (response.content_type or "").lower()
         if not any(t in ct for t in ("application/json", "text/", "javascript")):
             return response
+        if response.direct_passthrough:
+            if request.path.startswith("/static/") and any(t in ct for t in ("javascript", "css")):
+                response.direct_passthrough = False
+            else:
+                return response
         data = response.get_data()
         if len(data) < 1024:
             return response
@@ -2728,6 +2732,57 @@ def add_manual_endbit_endpoint():
     return jsonify(record), 201
 
 
+@app.route("/api/clean/rms")
+def get_clean_rms():
+    """Return matching RM sheets for the Add/Edit Part modal Standard RM dropdown."""
+    grade = (request.args.get("grade") or "").strip().upper() or None
+    thk_raw = request.args.get("thickness")
+    try:
+        thk = float(thk_raw) if thk_raw not in (None, "", "0", "0.0") else None
+    except (ValueError, TypeError):
+        thk = None
+    company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
+
+    rms = []
+    seen = set()
+
+    # 1. Fetch live Tara ERP RM sheets including 0-stock for exact (grade, thickness)
+    if thk is not None:
+        try:
+            from tara_erp_client import tara_erp_client
+            erp_rms = tara_erp_client.fetch_rm_sheet_details(
+                thickness=thk,
+                grade=grade,
+                branch_code=company_id,
+                include_zero_stock=True
+            ) or []
+            for r in erp_rms:
+                rc = (r.get("rm_code") or "").strip()
+                if rc and rc not in seen:
+                    seen.add(rc)
+                    rms.append(r)
+        except Exception:
+            pass
+
+    # 2. Merge matching rows from Supabase rm table (strictly keeping thickness/grade filter)
+    db_rms = clean_db.get_rms_by_spec(grade=grade, thickness=thk, branch=company_id, company_id=company_id) or []
+    for r in db_rms:
+        rc = (r.get("rm_code") or "").strip()
+        if rc and rc not in seen:
+            seen.add(rc)
+            rms.append(r)
+
+    # 3. Only if still empty and both grade & thk were given, relax grade (keep thickness!)
+    if not rms and grade and thk is not None:
+        rms = clean_db.get_rms_by_spec(grade=None, thickness=thk, branch=company_id, company_id=company_id) or []
+    elif not rms and thk is None:
+        rms = clean_db.get_rms_by_spec(grade=grade, thickness=None, branch=company_id, company_id=company_id) or []
+
+    return jsonify(rms)
+
+
 @app.route("/api/rm/create", methods=["POST"])
 def add_rm_endpoint():
     """ERP team adds a new Raw Material sheet to store master"""
@@ -3136,7 +3191,7 @@ def get_db_tables():
     company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
     if company_id == "PEPI2":
         company_id = "PEI2"
-    tables = MO_ENGINE.get_db_tables_overview()
+    tables = MO_ENGINE.get_db_tables_overview(company_id=company_id)
     return jsonify({"tables": tables})
 
 
@@ -3149,7 +3204,7 @@ def get_db_table_records(table_name):
     company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
     if company_id == "PEPI2":
         company_id = "PEI2"
-    data, err = MO_ENGINE.get_db_table_data(table_name, page=page, limit=limit, search_query=query)
+    data, err = MO_ENGINE.get_db_table_data(table_name, page=page, limit=limit, search_query=query, company_id=company_id)
     if err:
         return jsonify({"error": err}), 400
     return jsonify(data)
@@ -3411,7 +3466,10 @@ def dismiss_notification_endpoint():
 def clear_notifications_endpoint():
     """Mark all notifications as read / cleared for current department"""
     role = session.get("role") or "shearing"
-    MO_ENGINE.notification_engine.clear_notifications_for_role(role)
+    company_id = (session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
+    MO_ENGINE.notification_engine.clear_notifications_for_role(role, company_id=company_id)
     return jsonify({"success": True})
 
 
@@ -3479,4 +3537,15 @@ def erp_get_stock_details():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)
+else:
+    # Pre-warm Tara ERP Stock_Details cache in background on Gunicorn/Render boot (+5.8MB RAM, 0 Supabase egress)
+    import threading
+    def _warm_tara_stock_on_boot():
+        try:
+            time.sleep(1.5)
+            from tara_erp_client import tara_erp_client
+            tara_erp_client.fetch_stock_details()
+        except Exception:
+            pass
+    threading.Thread(target=_warm_tara_stock_on_boot, daemon=True).start()
 

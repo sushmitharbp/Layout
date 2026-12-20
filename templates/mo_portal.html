@@ -2207,7 +2207,7 @@
         <div class="mo-modal-dialog" style="max-width: 640px;">
             <div class="mo-modal-header" style="background: #ffffff; border-bottom: 1px solid var(--border-color); padding: 18px 24px;">
                 <div>
-                    <h3 style="display: flex; align-items: center; gap: 8px;">
+                    <h3 id="addRmModalTitle" style="display: flex; align-items: center; gap: 8px;">
                         <i class="fa-solid fa-layer-group" style="color: #0284c7;"></i> Add Raw Material (RM) Sheet
                     </h3>
                     <p style="margin-top: 3px; font-size: 0.82rem; color: #64748b;">
@@ -2294,7 +2294,7 @@
         <div class="mo-modal-dialog" style="max-width: 680px;">
             <div class="mo-modal-header" style="background: #ffffff; border-bottom: 1px solid var(--border-color); padding: 18px 24px;">
                 <div>
-                    <h3 style="display: flex; align-items: center; gap: 8px;">
+                    <h3 id="addPartModalTitle" style="display: flex; align-items: center; gap: 8px;">
                         <i class="fa-solid fa-puzzle-piece" style="color: #7c3aed;"></i> Add New Part to Master Catalog
                     </h3>
                     <p style="margin-top: 3px; font-size: 0.82rem; color: #64748b;">
@@ -2316,7 +2316,7 @@
                         </div>
                         <div class="form-group">
                             <label for="newBasePart">Base Part Model</label>
-                            <input type="text" id="newBasePart" name="base_part" placeholder="Auto e.g. F4N25413" style="height: 38px; font-weight: 600; color: #64748b; background: #f8fafc;">
+                            <input type="text" id="newBasePart" name="base_part" readonly placeholder="Auto e.g. F4N25413" style="height: 38px; font-weight: 600; color: #64748b; background: #f8fafc;">
                         </div>
                     </div>
 
@@ -2382,7 +2382,7 @@
                     </div>
 
                     <!-- Initial MRP Demand Schedule (Optional) -->
-                    <div style="background: #fffbeb; border: 1.5px solid #fde68a; border-radius: 8px; padding: 10px 14px;">
+                    <div id="newPartInitialMrpBox" style="background: #fffbeb; border: 1.5px solid #fde68a; border-radius: 8px; padding: 10px 14px;">
                         <label style="font-weight: 700; font-size: 0.82rem; color: #b45309; margin-bottom: 6px; display: block;">
                             <i class="fa-solid fa-calendar-days"></i> Initial MRP Schedule &amp; Stock (Optional)
                         </label>
@@ -2886,7 +2886,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
     <!-- Scripts -->
-    <script src="/static/mo_app.js?v=198"></script>
+    <script src="/static/mo_app.js?v=199"></script>
     <script src="/static/mo_chat_widget.js?v=3"></script>
 </body>
 

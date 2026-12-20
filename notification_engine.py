@@ -48,7 +48,7 @@ class NotificationEngine:
         except Exception as e:
             print(f"[Notifications] Error saving notifications: {e}")
 
-    def create_notification(self, target_role, notif_type, mo_number, title, message, sender_role="system", sender_name="System", priority="normal", extra_data=None):
+    def create_notification(self, target_role, notif_type, mo_number, title, message, sender_role="system", sender_name="System", priority="normal", extra_data=None, company_id=None):
         """
         Creates and stores a targeted notification.
         :param target_role: 'shearing', 'krysalis', 'purchase', 'erp', or 'all'
@@ -60,6 +60,12 @@ class NotificationEngine:
         """
         now_iso = datetime.utcnow().isoformat() + "Z"
         notif_id = f"notif_{int(time.time()*1000)}_{uuid.uuid4().hex[:6]}"
+        extra = dict(extra_data or {})
+        cid = (company_id or extra.get("company_id") or "").strip().upper()
+        if cid == "PEPI2":
+            cid = "PEI2"
+        if cid:
+            extra.setdefault("company_id", cid)
 
         record = {
             "id": notif_id,
@@ -71,10 +77,11 @@ class NotificationEngine:
             "sender_role": (sender_role or "system").lower().strip(),
             "sender_name": sender_name or "System",
             "priority": priority or "normal",
+            "company_id": cid or None,
             "created_at": now_iso,
             "read_by": [],
             "dismissed_by": [],
-            "extra_data": extra_data or {}
+            "extra_data": extra
         }
 
         notifs = self._load_notifications()
@@ -89,14 +96,18 @@ class NotificationEngine:
         """
         role_lower = (role or "").lower().strip()
         c_id = str(company_id).strip().upper() if company_id else None
+        if c_id == "PEPI2":
+            c_id = "PEI2"
         all_notifs = self._load_notifications()
         filtered = []
 
         for n in all_notifs:
             # Check company isolation if company_id is provided
-            if c_id:
-                notif_company = n.get("company_id") or n.get("branch_code") or (n.get("extra_data") or {}).get("company_id") or "PEI2"
-                if str(notif_company).strip().upper() != c_id:
+            if c_id and c_id != "ALL":
+                notif_company = str(n.get("company_id") or n.get("branch_code") or (n.get("extra_data") or {}).get("company_id") or "").strip().upper()
+                if notif_company == "PEPI2":
+                    notif_company = "PEI2"
+                if notif_company != c_id:
                     continue
 
             tgt = (n.get("target_role") or "").lower()
@@ -187,15 +198,24 @@ class NotificationEngine:
             self._save_notifications(all_notifs)
         return True
 
-    def clear_notifications_for_role(self, role):
+    def clear_notifications_for_role(self, role, company_id=None):
         """
-        Marks all notifications as read and dismissed for the role, clearing their panel completely.
+        Marks all notifications as read and dismissed for the role (and company if specified), clearing their panel completely.
         """
         role_lower = (role or "").lower().strip()
+        c_id = str(company_id).strip().upper() if company_id else None
+        if c_id == "PEPI2":
+            c_id = "PEI2"
         all_notifs = self._load_notifications()
         updated = False
 
         for n in all_notifs:
+            if c_id and c_id != "ALL":
+                notif_company = str(n.get("company_id") or n.get("branch_code") or (n.get("extra_data") or {}).get("company_id") or "").strip().upper()
+                if notif_company == "PEPI2":
+                    notif_company = "PEI2"
+                if notif_company and notif_company != c_id:
+                    continue
             tgt = (n.get("target_role") or "").lower()
             if not role_lower or tgt == role_lower or tgt == "all":
                 tag = role_lower if role_lower else tgt

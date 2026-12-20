@@ -344,10 +344,25 @@ def update_part(data):
     except (ValueError, TypeError):
         strip_qty = 1
 
+    import urllib.parse
     standard_rm = (data.get("standard_rm") or "").strip() or None
     if standard_rm:
-        if not get_rm(standard_rm):
-            standard_rm = None
+        # Ensure standard_rm exists in public.rm so parts_standard_rm_fkey never fails
+        rm_enc_chk = urllib.parse.quote(standard_rm, safe="")
+        rm_in_db = _safe_supabase_get(f"{SUPABASE_URL}/rest/v1/rm?rm_code=eq.{rm_enc_chk}&select=rm_code&limit=1")
+        if not rm_in_db:
+            rm_info = get_rm(standard_rm) or {}
+            wt_s = float(rm_info.get("weight_per_sheet") or 0)
+            if wt_s <= 0:
+                nums = [float(x) for x in re.findall(r'(\d+(?:\.\d+)?)', standard_rm) if float(x) > 0]
+                if len(nums) >= 3:
+                    wt_s = round((nums[0] * nums[1] * nums[2] * 7.85) / 1000000.0, 3)
+            _safe_supabase_post(f"{SUPABASE_URL}/rest/v1/rm", {
+                "rm_code": standard_rm,
+                "available_sheets": int(float(rm_info.get("available_sheets") or 0)),
+                "weight_per_sheet": wt_s,
+                "company_id": (data.get("company_id") or "PEPIPL").strip().upper() or "PEPIPL"
+            }, timeout=8)
 
     patch_payload = {
         "part_desc": part_desc,
@@ -361,17 +376,20 @@ def update_part(data):
         "standard_rm": standard_rm,
         "updated_at": datetime.utcnow().isoformat() + "Z",
     }
-    import urllib.parse
     p_enc = urllib.parse.quote(part_no, safe="")
     company_id = (data.get("company_id") or "").strip().upper()
-    url = f"{SUPABASE_URL}/rest/v1/parts?part_no=eq.{p_enc}"
-    if company_id:
-        url += f"&company_id=eq.{company_id}"
+    if company_id == "PEPI2":
+        company_id = "PEI2"
+    base_url = f"{SUPABASE_URL}/rest/v1/parts?part_no=eq.{p_enc}"
+    url = f"{base_url}&company_id=eq.{company_id}" if (company_id and company_id != "ALL") else base_url
     try:
         headers = {**_get_headers(), "Prefer": "return=representation"}
         res = requests.patch(url, headers=headers, json=patch_payload, timeout=10)
         if res.status_code in (200, 204):
             rows = res.json() if res.text else []
+            if not rows and url != base_url:
+                res = requests.patch(base_url, headers=headers, json=patch_payload, timeout=10)
+                rows = res.json() if (res.status_code in (200, 204) and res.text) else []
             return {"success": True, "part_no": part_no, "data": rows[0] if rows else patch_payload}
         return {"success": False, "error": f"Database update failed: {res.text}"}
     except Exception as e:
@@ -695,21 +713,22 @@ def update_rm(data):
     import urllib.parse
     rm_enc = urllib.parse.quote(rm_code, safe="")
     company_id = (data.get("company_id") or "").strip().upper()
-    url = f"{SUPABASE_URL}/rest/v1/rm?rm_code=eq.{rm_enc}"
-    if company_id:
-        url += f"&company_id=eq.{company_id}"
+    if company_id == "PEPI2":
+        company_id = "PEI2"
+    base_url = f"{SUPABASE_URL}/rest/v1/rm?rm_code=eq.{rm_enc}"
+    url = f"{base_url}&company_id=eq.{company_id}" if (company_id and company_id != "ALL") else base_url
     try:
         headers = {**_get_headers(), "Prefer": "return=representation"}
         res = requests.patch(url, headers=headers, json=patch_payload, timeout=10)
         if res.status_code in (200, 204):
             rows = res.json() if res.text else []
+            if not rows and url != base_url:
+                res = requests.patch(base_url, headers=headers, json=patch_payload, timeout=10)
+                rows = res.json() if (res.status_code in (200, 204) and res.text) else []
             return {"success": True, "rm_code": rm_code, "data": parse_rm_specs(rows[0]) if rows else patch_payload}
         return {"success": False, "error": f"Database update failed: {res.text}"}
     except Exception as e:
         logger.error(f"update_rm exception: {e}")
-        return {"success": False, "error": str(e)}
-    except Exception as e:
-        logger.error(f"create_rm exception: {e}")
         return {"success": False, "error": str(e)}
 
 # ============================================================================

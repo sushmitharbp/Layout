@@ -3714,6 +3714,11 @@ async function openReviewModal(moNumber) {
     const modal = document.getElementById("reviewModal");
     try {
         const cleanMoNum = String(moNumber).trim();
+        // If any notification exists for this MO, dismiss it when opened so it clears automatically
+        const matchingNotifs = (cachedNotifications || []).filter(n => String(n.mo_number || "").trim() === cleanMoNum);
+        if (matchingNotifs.length > 0) {
+            matchingNotifs.forEach(n => dismissNotification(n.id));
+        }
         const res = await fetch(`/api/mo/${encodeURIComponent(cleanMoNum)}`);
         if (!res.ok) {
             const errJson = await res.json().catch(() => ({}));
@@ -5250,7 +5255,9 @@ function toggleMoSidebar() {
 
 async function loadDbTablesOverview() {
     try {
-        const res = await fetch("/api/db/tables");
+        const cid = window._activeUnit || window.AUTH_COMPANY_ID || "";
+        const q = cid ? `?company_id=${encodeURIComponent(cid)}` : "";
+        const res = await fetch(`/api/db/tables${q}`);
         if (res.ok) {
             const data = await res.json();
             allDbTables = data.tables || [];
@@ -5449,11 +5456,13 @@ async function loadDbTableData() {
     }
 
     try {
+        const cid = window._activeUnit || window.AUTH_COMPANY_ID || "";
         const params = new URLSearchParams({
             page: currentDbPage,
             limit: currentDbLimit,
             q: currentDbSearch
         });
+        if (cid) params.set("company_id", cid);
 
         const res = await fetch(`/api/db/table/${encodeURIComponent(currentDbTable)}?${params.toString()}`);
         if (!res.ok) {
@@ -5481,7 +5490,7 @@ async function loadDbTableData() {
         }
 
         // Toggle Add buttons for ERP team in table header
-        const isErp = (currentRole === "erp");
+        const isErp = ((currentRole || "").trim().toLowerCase() === "erp");
         const tableAddRm = document.getElementById("tableAddRmBtn");
         const tableAddPart = document.getElementById("tableAddPartBtn");
         const tableAddMrp = document.getElementById("tableAddMrpBtn");
@@ -7023,9 +7032,10 @@ async function submitAddManualEndbit(e) {
 
 let editingRmCode = null;
 let editingPartNo = null;
+let _stdRmDropdownSeq = 0;
 
 function openEditDbRow(rowIdx) {
-    if (currentRole !== "erp") return;
+    if ((currentRole || "").trim().toLowerCase() !== "erp") return;
     const rows = (currentTableData && currentTableData.rows) || [];
     const row = rows[rowIdx];
     if (!row) return;
@@ -7040,23 +7050,30 @@ function openEditDbRow(rowIdx) {
         const widInp = document.getElementById("newRmWidth");
         const sheetsInp = document.getElementById("newRmSheets");
         const wtInp = document.getElementById("newRmUnitWeight");
+        const titleEl = document.getElementById("addRmModalTitle");
+        if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-pen-to-square" style="color: #0284c7;"></i> Edit Raw Material (RM) Sheet`;
 
         const parts = String(editingRmCode).split("-");
         if (gradeInp && parts[0]) gradeInp.value = parts[0];
-        if (thkInp && parts[1] && !isNaN(parseFloat(parts[1]))) thkInp.value = parts[1];
-        if (lenInp && parts[2] && !isNaN(parseFloat(parts[2]))) lenInp.value = parts[2];
-        if (widInp && parts[3] && !isNaN(parseFloat(parts[3]))) widInp.value = parts[3];
+        if (thkInp && parts[1] && !isNaN(parseFloat(parts[1]))) thkInp.value = parseFloat(parts[1]);
+        if (lenInp && parts[2] && !isNaN(parseFloat(parts[2]))) lenInp.value = parseFloat(parts[2]);
+        if (widInp && parts[3] && !isNaN(parseFloat(parts[3]))) widInp.value = parseFloat(parts[3]);
         if (sheetsInp) sheetsInp.value = row.available_sheets ?? 0;
-        if (wtInp && row.weight_per_sheet) wtInp.value = Number(row.weight_per_sheet).toFixed(2);
+        if (wtInp && row.weight_per_sheet != null) wtInp.value = Number(row.weight_per_sheet).toFixed(3);
+
+        [rmCodeInp, gradeInp, thkInp, lenInp, widInp].forEach(el => {
+            if (el) {
+                el.readOnly = true;
+                el.style.background = "#f1f5f9";
+            }
+        });
+
         calculateRmCodeAndWeight(Boolean(row.weight_per_sheet));
-        if (rmCodeInp) {
-            rmCodeInp.value = editingRmCode;
-            rmCodeInp.readOnly = true;
-        }
+        if (rmCodeInp) rmCodeInp.value = editingRmCode;
         const submitBtn = document.getElementById("submitAddRmBtn");
         if (submitBtn) submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Save RM Changes`;
     } else if (currentDbTable === "parts") {
-        openAddPartModal();
+        openAddPartModal(true);
         editingPartNo = row.part_no || "";
         const partNo = document.getElementById("newPartNo");
         const basePart = document.getElementById("newBasePart");
@@ -7068,21 +7085,37 @@ function openEditDbRow(rowIdx) {
         const wt = document.getElementById("newPartWeight");
         const offtake = document.getElementById("newPartOfftake");
         const stripQty = document.getElementById("newPartStripQty");
+        const titleEl = document.getElementById("addPartModalTitle");
+        const mrpBox = document.getElementById("newPartInitialMrpBox");
 
-        if (partNo) { partNo.value = editingPartNo; partNo.readOnly = true; }
+        if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-pen-to-square" style="color: #7c3aed;"></i> Edit Part Master Specification`;
+        if (mrpBox) mrpBox.style.display = "none";
+        if (partNo) {
+            partNo.value = editingPartNo;
+            partNo.readOnly = true;
+            partNo.style.background = "#f1f5f9";
+        }
         if (basePart) basePart.value = row.base_part || editingPartNo.split("_")[0].split(" - ")[0];
         if (desc) desc.value = row.part_desc || "";
         if (grade && row.grade) grade.value = row.grade;
         if (thk && row.thickness != null) thk.value = row.thickness;
         if (len && row.length != null) len.value = row.length;
         if (wid && row.width != null) wid.value = row.width;
-        if (wt && row.weight != null) wt.value = row.weight;
+        if (wt && row.weight != null) wt.value = Number(row.weight).toFixed(3);
         if (offtake && row.offtake != null) offtake.value = row.offtake;
         if (stripQty && row.strip_per_blank_qty != null) stripQty.value = row.strip_per_blank_qty;
-        calculatePartWeight(Boolean(row.weight));
+        calculatePartWeight(Boolean(row.weight && Number(row.weight) > 0));
         populateStandardRmDropdownForPartModal().then(() => {
             const sel = document.getElementById("newPartStandardRm");
-            if (sel && row.standard_rm) sel.value = row.standard_rm;
+            if (sel && row.standard_rm) {
+                if (!Array.from(sel.options).some(o => o.value === row.standard_rm)) {
+                    const opt = document.createElement("option");
+                    opt.value = row.standard_rm;
+                    opt.textContent = row.standard_rm;
+                    sel.appendChild(opt);
+                }
+                sel.value = row.standard_rm;
+            }
         });
         const submitBtn = document.getElementById("submitAddPartBtn");
         if (submitBtn) submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Save Part Changes`;
@@ -7091,7 +7124,7 @@ function openEditDbRow(rowIdx) {
         const monthInput = document.getElementById("newMrpMonthYear");
         const scheduleInput = document.getElementById("newMrpMonthlySchedule");
         const stockInput = document.getElementById("newMrpCurrentStock");
-        if (monthInput && row.month_year) monthInput.value = row.month_year;
+        if (monthInput && row.month_year) monthInput.value = String(row.month_year).replace("_", "-");
         if (scheduleInput && row.monthly_schedule != null) scheduleInput.value = row.monthly_schedule;
         if (stockInput && row.current_stock != null) stockInput.value = row.current_stock;
         updateMrpModalKpis();
@@ -7100,7 +7133,7 @@ function openEditDbRow(rowIdx) {
 window.openEditDbRow = openEditDbRow;
 
 function openAddRmModal() {
-    if (currentRole !== "erp") {
+    if ((currentRole || "").trim().toLowerCase() !== "erp") {
         alert("Access Restricted: Only the ERP Team can add new Raw Material sheets to Master Data.");
         return;
     }
@@ -7108,18 +7141,27 @@ function openAddRmModal() {
     const modal = document.getElementById("addRmModal");
     if (!modal) return;
 
-    const rmCodeInp = document.getElementById("newRmCode");
-    if (rmCodeInp) rmCodeInp.readOnly = false;
-    const submitBtn = document.getElementById("submitAddRmBtn");
-    if (submitBtn) submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Save RM Sheet to Store`;
+    const titleEl = document.getElementById("addRmModalTitle");
+    if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-layer-group" style="color: #0284c7;"></i> Add Raw Material (RM) Sheet`;
 
-    // Reset fields to sensible defaults
+    const rmCodeInp = document.getElementById("newRmCode");
     const gradeInp = document.getElementById("newRmGrade");
     const thkInp = document.getElementById("newRmThickness");
     const lenInp = document.getElementById("newRmLength");
     const widInp = document.getElementById("newRmWidth");
     const sheetsInp = document.getElementById("newRmSheets");
+    [rmCodeInp, gradeInp, thkInp, lenInp, widInp].forEach(el => {
+        if (el) {
+            el.readOnly = false;
+            el.style.background = "";
+        }
+    });
+    if (rmCodeInp) rmCodeInp.style.background = "#f0f9ff";
 
+    const submitBtn = document.getElementById("submitAddRmBtn");
+    if (submitBtn) submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Save RM Sheet to Store`;
+
+    // Reset fields to sensible defaults
     if (gradeInp) gradeInp.value = "CRCA";
     if (thkInp) thkInp.value = "2.0";
     if (lenInp) lenInp.value = "2500";
@@ -7143,7 +7185,7 @@ function calculateRmCodeAndWeight(isManualWeightEdit = false) {
     const sheets = parseInt(document.getElementById("newRmSheets")?.value) || 0;
 
     const rmCodeInput = document.getElementById("newRmCode");
-    if (rmCodeInput) {
+    if (rmCodeInput && !editingRmCode) {
         const thkStr = (thk % 1 === 0) ? thk.toFixed(1) : String(thk);
         const maxDim = Math.max(len, wid);
         const minDim = Math.min(len, wid);
@@ -7153,10 +7195,13 @@ function calculateRmCodeAndWeight(isManualWeightEdit = false) {
     const unitWtInput = document.getElementById("newRmUnitWeight");
     let unitWeight = parseFloat(unitWtInput?.value) || 0;
 
-    if (!isManualWeightEdit && thk > 0 && len > 0 && wid > 0) {
+    if (!isManualWeightEdit && !editingRmCode && thk > 0 && len > 0 && wid > 0) {
         // Density 7.85 kg/dm3 -> (T * L * W * 7.85) / 1,000,000
         unitWeight = Math.round((thk * len * wid * 7.85) / 10000.0) / 100.0;
         if (unitWtInput) unitWtInput.value = unitWeight.toFixed(2);
+    } else if (editingRmCode && unitWeight <= 0 && thk > 0 && len > 0 && wid > 0) {
+        unitWeight = Math.round((thk * len * wid * 7.85) / 1000.0) / 1000.0;
+        if (unitWtInput) unitWtInput.value = unitWeight.toFixed(3);
     }
 
     const totalStockWeight = Math.round(unitWeight * sheets * 100) / 100;
@@ -7198,9 +7243,9 @@ async function submitAddRmForm(e) {
 
         if (res.ok) {
             const resp = await res.json();
-            alert(`🎉 Raw Material Sheet Successfully Recorded!\n\n` +
+            alert((isEdit ? `✅ Raw Material Sheet Successfully Updated!\n\n` : `🎉 Raw Material Sheet Successfully Recorded!\n\n`) +
                   `• RM Code: ${resp.rm_code}\n` +
-                  `• Opening Stock: ${data.available_sheets} Sheets\n` +
+                  `• ${isEdit ? "Updated Stock" : "Opening Stock"}: ${data.available_sheets} Sheets\n` +
                   `• Unit Weight: ${data.weight_per_sheet} kg\n\n` +
                   `This RM is now active in the live store and ready for shearing production!`);
 
@@ -7219,13 +7264,15 @@ async function submitAddRmForm(e) {
     } finally {
         if (submitBtn) {
             submitBtn.disabled = false;
-            submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Save RM Sheet to Store`;
+            submitBtn.innerHTML = editingRmCode
+                ? `<i class="fa-solid fa-floppy-disk"></i> Save RM Changes`
+                : `<i class="fa-solid fa-floppy-disk"></i> Save RM Sheet to Store`;
         }
     }
 }
 
-function openAddPartModal() {
-    if (currentRole !== "erp") {
+function openAddPartModal(skipDropdownFetch = false) {
+    if ((currentRole || "").trim().toLowerCase() !== "erp") {
         alert("Access Restricted: Only the ERP Team can add new Part specifications to Master Data.");
         return;
     }
@@ -7233,9 +7280,17 @@ function openAddPartModal() {
     const modal = document.getElementById("addPartModal");
     if (!modal) return;
 
+    const titleEl = document.getElementById("addPartModalTitle");
+    if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-puzzle-piece" style="color: #7c3aed;"></i> Add New Part to Master Catalog`;
+    const mrpBox = document.getElementById("newPartInitialMrpBox");
+    if (mrpBox) mrpBox.style.display = "block";
+
     // Reset defaults
     const partNo = document.getElementById("newPartNo");
-    if (partNo) partNo.readOnly = false;
+    if (partNo) {
+        partNo.readOnly = false;
+        partNo.style.background = "";
+    }
     const submitBtn = document.getElementById("submitAddPartBtn");
     if (submitBtn) submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Save Part Master`;
     const basePart = document.getElementById("newBasePart");
@@ -7262,7 +7317,9 @@ function openAddPartModal() {
     if (stock) stock.value = "0";
 
     calculatePartWeight();
-    populateStandardRmDropdownForPartModal();
+    if (!skipDropdownFetch) {
+        populateStandardRmDropdownForPartModal();
+    }
     modal.style.display = "flex";
 }
 
@@ -7278,7 +7335,7 @@ function onNewPartNoInput(val) {
     }
 }
 
-function calculatePartWeight() {
+function calculatePartWeight(preserveExistingWeight = false) {
     const thk = parseFloat(document.getElementById("newPartThickness")?.value) || 0;
     const len = parseFloat(document.getElementById("newPartLength")?.value) || 0;
     const wid = parseFloat(document.getElementById("newPartWidth")?.value) || 0;
@@ -7289,7 +7346,9 @@ function calculatePartWeight() {
     }
 
     const wtInput = document.getElementById("newPartWeight");
-    if (wtInput) wtInput.value = partWeight.toFixed(3);
+    if (wtInput && !(preserveExistingWeight && parseFloat(wtInput.value) > 0)) {
+        wtInput.value = partWeight.toFixed(3);
+    }
 
     const dimPrev = document.getElementById("newPartDimPreview");
     const wtPrev = document.getElementById("newPartWeightPreview");
@@ -7302,15 +7361,19 @@ async function populateStandardRmDropdownForPartModal() {
     const select = document.getElementById("newPartStandardRm");
     if (!select) return;
 
+    const seq = ++_stdRmDropdownSeq;
     const grade = (document.getElementById("newPartGrade")?.value || "").trim();
     const thk = parseFloat(document.getElementById("newPartThickness")?.value) || 0;
 
     select.innerHTML = `<option value="">-- Select Standard RM Sheet --</option>`;
 
     try {
-        const res = await fetch(`/api/clean/rms?grade=${encodeURIComponent(grade)}&thickness=${encodeURIComponent(thk)}`);
+        const cid = window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
+        const res = await fetch(`/api/clean/rms?grade=${encodeURIComponent(grade)}&thickness=${encodeURIComponent(thk)}&company_id=${encodeURIComponent(cid)}`);
+        if (seq !== _stdRmDropdownSeq) return;
         if (res.ok) {
             const rms = await res.json();
+            if (seq !== _stdRmDropdownSeq) return;
             if (rms && rms.length > 0) {
                 rms.forEach(r => {
                     const opt = document.createElement("option");
@@ -7353,7 +7416,7 @@ async function submitAddPartForm(e) {
 
         if (res.ok) {
             const resp = await res.json();
-            alert(`🎉 Part Master Successfully Created!\n\n` +
+            alert((isEdit ? `✅ Part Master Successfully Updated!\n\n` : `🎉 Part Master Successfully Created!\n\n`) +
                   `• Part No: ${resp.part_no}\n` +
                   `• Grade: ${data.grade}\n` +
                   `• Blank Size: ${data.thickness} × ${data.length} × ${data.width} mm\n` +
@@ -7375,7 +7438,9 @@ async function submitAddPartForm(e) {
     } finally {
         if (submitBtn) {
             submitBtn.disabled = false;
-            submitBtn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Save Part Master`;
+            submitBtn.innerHTML = editingPartNo
+                ? `<i class="fa-solid fa-floppy-disk"></i> Save Part Changes`
+                : `<i class="fa-solid fa-floppy-disk"></i> Save Part Master`;
         }
     }
 }
@@ -10481,10 +10546,6 @@ function renderOptMultiPartBadges(partsList, summaryList = null) {
         return `
             <div style="background: #f8fafc; border: 1.5px solid ${col.border}; border-left: 6px solid ${col.bg}; border-radius: 6px; padding: 6px 12px; display: flex; align-items: center; gap: 10px; box-shadow: 0 1px 2px rgba(0,0,0,0.04);">
                 <div style="display: flex; flex-direction: column;">
-                    <strong style="font-size: 0.82rem; color: #1e293b;"><i class="fa-solid fa-shapes" style="color: ${col.border}; margin-right: 4px;"></i>${escapeHtml(p.part_no)}</strong>
-                    <span style="font-size: 0.74rem; color: #64748b; font-weight: 600;">${p.length} × ${p.width} mm</span>
-                </div>
-                <div style="display: flex; align-items: center; gap: 4px;">
                     <span style="font-size: 0.74rem; font-weight: 700; color: #475569;">Qty:</span>
                     <input type="number" min="1" step="1" value="${p.qty}" 
                            style="width: 56px; padding: 2px 4px; font-size: 0.8rem; font-weight: 700; border: 1px solid #cbd5e1; border-radius: 4px; text-align: center; background: #fff;"
@@ -11556,7 +11617,9 @@ function toggleNotificationsDropdown(e) {
 
 async function fetchNotifications(silent = false) {
     try {
-        const res = await fetch(`/api/notifications?limit=50&_t=${Date.now()}`, {
+        const cid = window._activeUnit || window.AUTH_COMPANY_ID || "";
+        const coParam = (cid && cid !== "ALL") ? `&company_id=${encodeURIComponent(cid)}` : "";
+        const res = await fetch(`/api/notifications?limit=50${coParam}&_t=${Date.now()}`, {
             headers: {
                 "X-Role": currentRole
             }
@@ -11764,43 +11827,8 @@ async function onNotificationClick(notifId, moNumber) {
     const panel = document.getElementById("notifDropdownPanel");
     if (panel) panel.style.display = "none";
 
-    // Optimistically mark this notification as read in cache
-    const targetItem = cachedNotifications.find(n => String(n.id) === String(notifId));
-    if (targetItem) {
-        targetItem.is_read = true;
-    }
-    const unreadCount = cachedNotifications.filter(n => !n.is_read).length;
-    const badge = document.getElementById("notifBadge");
-    if (badge) {
-        if (unreadCount > 0) {
-            badge.textContent = unreadCount > 99 ? "99+" : unreadCount;
-            badge.style.display = "inline-flex";
-        } else {
-            badge.style.display = "none";
-        }
-    }
-    const unreadText = document.getElementById("notifUnreadCount");
-    if (unreadText) unreadText.textContent = `${unreadCount} Unread`;
-    const tabUnreadNum = document.getElementById("notifTabUnreadNum");
-    if (tabUnreadNum) tabUnreadNum.textContent = unreadCount;
-    renderNotificationsList(cachedNotifications);
-
-    // Mark as read in backend
-    try {
-        await fetch("/api/notifications/mark-read", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-Role": currentRole
-            },
-            body: JSON.stringify({ notif_id: notifId, role: currentRole })
-        });
-    } catch (e) {
-        console.error("Error marking notification as read:", e);
-    }
-
-    // Refresh notification badge and count
-    fetchNotifications(true);
+    // Dismiss notification so once opened it is removed from the list
+    await dismissNotification(notifId);
 
     // Open target MO modal for review / clearance
     if (moNumber) {
