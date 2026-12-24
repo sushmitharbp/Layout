@@ -281,6 +281,10 @@ def create_part(data):
         if not rm_check:
             standard_rm = None
 
+    cid = (data.get("company_id") or "PEPIPL").strip().upper() or "PEPIPL"
+    if cid == "PEPI2":
+        cid = "PEI2"
+
     payload = {
         "part_no": part_no,
         "part_desc": part_desc,
@@ -291,7 +295,8 @@ def create_part(data):
         "weight": weight,
         "offtake": offtake,
         "strip_per_blank_qty": strip_qty,
-        "standard_rm": standard_rm
+        "standard_rm": standard_rm,
+        "company_id": cid
     }
 
     url = f"{SUPABASE_URL}/rest/v1/parts"
@@ -653,10 +658,15 @@ def create_rm(data):
     if weight_per_sheet <= 0:
         return {"success": False, "error": "Weight per sheet must be greater than zero."}
 
+    cid = (data.get("company_id") or "PEPIPL").strip().upper() or "PEPIPL"
+    if cid == "PEPI2":
+        cid = "PEI2"
+
     payload = {
         "rm_code": rm_code,
         "available_sheets": max(0, available_sheets),
-        "weight_per_sheet": weight_per_sheet
+        "weight_per_sheet": weight_per_sheet,
+        "company_id": cid
     }
 
     url = f"{SUPABASE_URL}/rest/v1/rm"

@@ -2787,13 +2787,19 @@ def get_clean_rms():
 def add_rm_endpoint():
     """ERP team adds a new Raw Material sheet to store master"""
     body = request.json or request.form.to_dict() or {}
-    role = session.get("role") or ""
+    role = (session.get("role") or "").strip().lower()
     if role != "erp":
         return jsonify({"error": "Unauthorized: Only the ERP Team can add new Raw Material sheets to Master Data."}), 403
 
+    cid = (body.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if cid == "PEPI2":
+        cid = "PEI2"
+    body["company_id"] = cid
     res = clean_db.create_rm(body)
     if not res.get("success"):
         return jsonify({"error": res.get("error", "Failed to create RM sheet")}), 400
+    if hasattr(MO_ENGINE, "_db_tables_cache_by_co"):
+        MO_ENGINE._db_tables_cache_by_co.clear()
     return jsonify(res), 201
 
 
@@ -2816,13 +2822,19 @@ def update_rm_endpoint():
 def add_part_endpoint():
     """ERP team adds a new Part master to the engineering catalog"""
     body = request.json or request.form.to_dict() or {}
-    role = session.get("role") or ""
+    role = (session.get("role") or "").strip().lower()
     if role != "erp":
         return jsonify({"error": "Unauthorized: Only the ERP Team can add new Part specifications to Master Data."}), 403
 
+    cid = (body.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if cid == "PEPI2":
+        cid = "PEI2"
+    body["company_id"] = cid
     res = clean_db.create_part(body)
     if not res.get("success"):
         return jsonify({"error": res.get("error", "Failed to create Part")}), 400
+    if hasattr(MO_ENGINE, "_db_tables_cache_by_co"):
+        MO_ENGINE._db_tables_cache_by_co.clear()
 
     # Live update in-memory PARTS and autocomplete dictionary so UI immediately finds it
     part_no = (body.get("part_no") or "").strip()

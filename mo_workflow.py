@@ -83,7 +83,7 @@ DB_TABLES_CONFIG = {
         "category": "Engineering",
         "badge_class": "badge-eng",
         "description": "Master component specifications, dimensions, offtake, and standard RM",
-        "default_sort": "part_no.asc",
+        "default_sort": "created_at.desc.nullslast,part_no.asc",
         "search_fields": ["part_no", "part_desc", "grade", "standard_rm"],
         "display_columns": ["part_no", "part_desc", "grade", "thickness", "length", "width", "offtake", "standard_rm"]
     },
@@ -440,7 +440,32 @@ class MOWorkflowEngine:
             if y is not None:
                 mo["yield_pct"] = y
 
-        # Ensure endbits are accessible at top-level
+        # Ensure endbits are accessible at top-level as a list
+        eb_val = mo.get("endbits")
+        if isinstance(eb_val, str):
+            s_eb = eb_val.strip()
+            if s_eb:
+                parsed_eb = None
+                try:
+                    parsed_eb = json.loads(s_eb)
+                except Exception:
+                    try:
+                        import ast
+                        parsed_eb = ast.literal_eval(s_eb)
+                    except Exception:
+                        parsed_eb = None
+                mo["endbits"] = parsed_eb if isinstance(parsed_eb, list) else []
+            else:
+                mo["endbits"] = []
+
+        if not mo.get("endbits"):
+            if isinstance(trail, list):
+                for entry in trail:
+                    meta = entry.get("meta") if isinstance(entry, dict) else None
+                    if isinstance(meta, dict) and meta.get("endbits"):
+                        mo["endbits"] = meta["endbits"]
+                        break
+
         if not mo.get("endbits"):
             c_status = mo.get("constraints_status")
             if isinstance(c_status, dict) and c_status.get("endbits"):
@@ -571,16 +596,21 @@ class MOWorkflowEngine:
         return mo
 
 
-    def evaluate_workflow_path(self, is_standard_layout, constraints_satisfied, yield_pct=None):
+    def evaluate_workflow_path(self, is_standard_layout, constraints_satisfied, yield_pct=None, company_id=None):
         """
         Determines the approval pipeline based on rules:
         1. Yield > 96% (Standard or Non-Standard) OR Standard layout:
            - All constraints satisfied -> DIRECT_ERP (Shearing -> ERP)
-           - Any constraint failed     -> PURCHASE_ERP (Shearing -> Purchase -> ERP)
+           - Any constraint failed     -> PURCHASE_ERP (Shearing -> Purchase -> ERP) [or DIRECT_ERP for PEI2]
         2. Non-Standard (Yield <= 96% or unknown):
-           - All constraints satisfied -> KRYSALIS_ERP (Shearing -> Krysalis -> ERP)
-           - Any constraint failed     -> KRYSALIS_PURCHASE_ERP (Shearing -> Krysalis -> Purchase -> ERP)
+           - PEPIPL -> KRYSALIS_PURCHASE_ERP (Shearing -> Krysalis -> Purchase -> ERP)
+           - PEI2   -> KRYSALIS_ERP (Shearing -> Krysalis -> ERP, no Purchase team in PEI2)
         """
+        cid = (company_id or "").strip().upper()
+        if cid == "PEPI2":
+            cid = "PEI2"
+        no_purchase_team = (cid == "PEI2")
+
         y_val = None
         if yield_pct is not None and str(yield_pct).strip() not in ("", "N/A", "None"):
             try:
@@ -591,21 +621,25 @@ class MOWorkflowEngine:
         high_yield_bypass = (y_val is not None and y_val > 96.0)
 
         if not is_standard_layout and not high_yield_bypass:
-            if not constraints_satisfied:
+            if no_purchase_team:
                 return {
-                    "path": "KRYSALIS_PURCHASE_ERP",
+                    "path": "KRYSALIS_ERP",
                     "first_stage": "KRYSALIS",
                     "status": "PENDING_KRYSALIS",
-                    "description": "Non-standard layout (Yield <= 96%) with failed constraints requires Krysalis review, Purchase clearance, and final ERP approval."
+                    "description": "Non-standard layout (Yield <= 96%) for PEI2 routes to Krysalis review, then directly to ERP approval (no Purchase stage)."
                 }
             return {
-                "path": "KRYSALIS_ERP",
+                "path": "KRYSALIS_PURCHASE_ERP",
                 "first_stage": "KRYSALIS",
                 "status": "PENDING_KRYSALIS",
-                "description": "Non-standard layout (Yield <= 96%) with all constraints satisfied routes to Krysalis review, then directly to ERP approval."
+                "description": (
+                    "Non-standard layout (Yield <= 96%) with failed constraints requires Krysalis review, Purchase clearance, and final ERP approval."
+                    if not constraints_satisfied
+                    else "Non-standard layout (Yield <= 96%) routes to Krysalis review, Purchase clearance, and final ERP approval."
+                )
             }
         
-        if not constraints_satisfied:
+        if not constraints_satisfied and not no_purchase_team:
             return {
                 "path": "PURCHASE_ERP",
                 "first_stage": "PURCHASE",
@@ -618,9 +652,13 @@ class MOWorkflowEngine:
             "first_stage": "ERP",
             "status": "PENDING_ERP",
             "description": (
-                f"High-yield layout ({y_val:.1f}% > 96%) with all constraints satisfied. Fast-tracked directly to ERP approval."
-                if (not is_standard_layout and high_yield_bypass)
-                else "Standardized layout with all constraints satisfied. Fast-tracked directly to ERP approval."
+                "PEI2 order routed directly to ERP approval (no Purchase stage)."
+                if (no_purchase_team and not constraints_satisfied)
+                else (
+                    f"High-yield layout ({y_val:.1f}% > 96%) with all constraints satisfied. Fast-tracked directly to ERP approval."
+                    if (not is_standard_layout and high_yield_bypass)
+                    else "Standardized layout with all constraints satisfied. Fast-tracked directly to ERP approval."
+                )
             )
         }
 
@@ -691,7 +729,7 @@ class MOWorkflowEngine:
             except Exception:
                 pass
 
-        routing = self.evaluate_workflow_path(is_std, constraints_satisfied, yield_pct=yield_pct)
+        routing = self.evaluate_workflow_path(is_std, constraints_satisfied, yield_pct=yield_pct, company_id=company_id)
         now_iso = datetime.utcnow().isoformat() + "Z"
 
         mo_id = (mo_data.get("mo_number") or "").strip()
@@ -722,6 +760,21 @@ class MOWorkflowEngine:
             }
         }
 
+        # Parse endbits if provided so they are persisted in both app_mo and audit_trail meta
+        raw_eb = mo_data.get("endbits")
+        if not raw_eb and isinstance(constraints, dict):
+            raw_eb = constraints.get("endbits")
+        parsed_endbits = []
+        if isinstance(raw_eb, str) and raw_eb.strip():
+            try:
+                parsed_endbits = json.loads(raw_eb)
+            except Exception:
+                parsed_endbits = []
+        elif isinstance(raw_eb, list):
+            parsed_endbits = raw_eb
+        if parsed_endbits:
+            audit_entry["meta"]["endbits"] = parsed_endbits
+
         record = {
             "mo_number": mo_id,
             "company_id": company_id,
@@ -741,6 +794,8 @@ class MOWorkflowEngine:
             "sheets_required": mo_data.get("sheets_required", 1),
             "layout_doc_url": mo_data.get("layout_doc_url", ""),
             "layout_doc_filename": mo_data.get("layout_doc_filename", ""),
+            "endbits": parsed_endbits,
+            "endbit_weight": mo_data.get("endbit_weight") or 0,
             "constraints_status": constraints,
             "workflow_path": routing["path"],
             "current_stage": routing["first_stage"],
@@ -794,7 +849,7 @@ class MOWorkflowEngine:
                     "no_of_rm_sheets": record.get("sheets_required") or 1,
                     "parts_produced": record.get("parts") or [],
                     "parts_qty": record.get("target_qty") or 0,
-                    "endbits": str(record.get("endbits") or ""),
+                    "endbits": json.dumps(record["endbits"]) if record.get("endbits") else "",
                     "endbit_weight": record.get("endbit_weight") or 0,
                     "yield_pct": record.get("yield_pct") or 0,
                     "workflow_path": record.get("workflow_path", "DIRECT_ERP"),
@@ -927,6 +982,8 @@ class MOWorkflowEngine:
         mos = all_mos
         if company_id:
             c_id = str(company_id).strip().upper()
+            if c_id == "PEPI2":
+                c_id = "PEI2"
             if c_id != "ALL":
                 mos = [m for m in mos if (m.get("company_id") or m.get("branch_code") or m.get("branch") or "PEPIPL").strip().upper() == c_id]
         if stage:
@@ -946,6 +1003,7 @@ class MOWorkflowEngine:
         if self.use_supabase:
             for tbl in ["app_mo"]:
                 try:
+                    found_mo = None
                     # 1. Try mo_no column
                     res = requests.get(
                         f"{SUPABASE_URL}/rest/v1/{tbl}?mo_no=eq.{clean_mo}&select=*",
@@ -953,26 +1011,70 @@ class MOWorkflowEngine:
                         timeout=10
                     )
                     if res.status_code == 200 and res.json():
-                        return self._normalize_mo(res.json()[0])
+                        found_mo = self._normalize_mo(res.json()[0])
 
                     # 2. Try mo_number column
-                    res_num = requests.get(
-                        f"{SUPABASE_URL}/rest/v1/{tbl}?mo_number=eq.{clean_mo}&select=*",
-                        headers=self._get_supabase_headers(),
-                        timeout=10
-                    )
-                    if res_num.status_code == 200 and res_num.json():
-                        return self._normalize_mo(res_num.json()[0])
+                    if not found_mo:
+                        res_num = requests.get(
+                            f"{SUPABASE_URL}/rest/v1/{tbl}?mo_number=eq.{clean_mo}&select=*",
+                            headers=self._get_supabase_headers(),
+                            timeout=10
+                        )
+                        if res_num.status_code == 200 and res_num.json():
+                            found_mo = self._normalize_mo(res_num.json()[0])
 
                     # 3. Also try lookup by id if mo_number is numeric
-                    if clean_mo.isdigit():
+                    if not found_mo and clean_mo.isdigit():
                         res_id = requests.get(
                             f"{SUPABASE_URL}/rest/v1/{tbl}?id=eq.{clean_mo}&select=*",
                             headers=self._get_supabase_headers(),
                             timeout=10
                         )
                         if res_id.status_code == 200 and res_id.json():
-                            return self._normalize_mo(res_id.json()[0])
+                            found_mo = self._normalize_mo(res_id.json()[0])
+
+                    if found_mo:
+                        if not found_mo.get("endbits"):
+                            mo_key = str(found_mo.get("mo_number") or clean_mo).strip()
+                            eb_res = requests.get(
+                                f"{SUPABASE_URL}/rest/v1/endbits?mo_no=eq.{mo_key}&select=*",
+                                headers=self._get_supabase_headers(),
+                                timeout=8
+                            )
+                            if eb_res.status_code == 200 and eb_res.json():
+                                hydrated = []
+                                for er in eb_res.json():
+                                    eb_txt = str(er.get("endbit") or "").strip()
+                                    if eb_txt.startswith("["):
+                                        try:
+                                            import ast
+                                            nested = ast.literal_eval(eb_txt)
+                                            if isinstance(nested, list):
+                                                hydrated.extend(nested)
+                                                continue
+                                        except Exception:
+                                            pass
+                                    hydrated.append({
+                                        "id": er.get("id"),
+                                        "endbit_id": er.get("id"),
+                                        "mo_number": mo_key,
+                                        "dim": eb_txt,
+                                        "grade": found_mo.get("grade") or "",
+                                        "total_qty": er.get("quantity") or 1,
+                                        "available_qty": er.get("quantity") or 1,
+                                        "weight_kg": er.get("weight") or 0
+                                    })
+                                if hydrated:
+                                    found_mo["endbits"] = hydrated
+                        if not found_mo.get("endbits"):
+                            for lm in self._load_local():
+                                lm_no = str(lm.get("mo_number") or lm.get("mo_no") or "").strip().upper()
+                                if lm_no == str(found_mo.get("mo_number") or clean_mo).strip().upper():
+                                    lm_norm = self._normalize_mo(lm)
+                                    if lm_norm.get("endbits"):
+                                        found_mo["endbits"] = lm_norm["endbits"]
+                                    break
+                        return found_mo
                 except Exception:
                     pass
 
@@ -1011,17 +1113,16 @@ class MOWorkflowEngine:
         next_status = None
 
         if current_stage == "KRYSALIS":
-            cs_obj = mo.get("constraints_status") or {}
-            if isinstance(cs_obj, str):
-                try:
-                    cs_obj = json.loads(cs_obj)
-                except Exception:
-                    cs_obj = {}
-            all_sat = cs_obj.get("all_satisfied", True) if isinstance(cs_obj, dict) else True
-            if path == "KRYSALIS_ERP" or ("PURCHASE" not in str(path) and all_sat):
+            mo_cid = (mo.get("company_id") or mo.get("branch_code") or "").strip().upper()
+            if mo_cid == "PEPI2":
+                mo_cid = "PEI2"
+            if mo_cid == "PEI2":
+                mo["workflow_path"] = "KRYSALIS_ERP"
                 next_stage = "ERP"
                 next_status = "PENDING_ERP"
             else:
+                if mo.get("workflow_path") == "KRYSALIS_ERP":
+                    mo["workflow_path"] = "KRYSALIS_PURCHASE_ERP"
                 next_stage = "PURCHASE"
                 next_status = "PENDING_PURCHASE"
         elif current_stage == "PURCHASE":
@@ -1948,7 +2049,12 @@ class MOWorkflowEngine:
                         else:
                             thk, wid, length = (nums[0] if nums else 0), 0, 0
                         m_no = str(r.get("mo_no") or "-").strip()
-                        resolved_cid = mo_comp_map.get(m_no) or r.get("company_id") or "PEPIPL"
+                        raw_eb_cid = str(r.get("company_id") or "").strip().upper()
+                        if raw_eb_cid == "PEPI2":
+                            raw_eb_cid = "PEI2"
+                        resolved_cid = raw_eb_cid or mo_comp_map.get(m_no) or "PEPIPL"
+                        if resolved_cid == "PEPI2":
+                            resolved_cid = "PEI2"
 
                         eb_grade = (r.get("grade") or "").strip().upper()
                         if not eb_grade and "-" in eb_desc:
@@ -2006,6 +2112,8 @@ class MOWorkflowEngine:
         filtered = all_ebs
         if company_id:
             c_id = str(company_id).strip().upper()
+            if c_id == "PEPI2":
+                c_id = "PEI2"
             if c_id != "ALL":
                 filtered = [e for e in filtered if (e.get("company_id") or "PEPIPL").strip().upper() == c_id]
         if status and status.upper() != "ALL":
@@ -2510,9 +2618,14 @@ class MOWorkflowEngine:
         """Returns summary statistics for the End Bits Store filtered by company_id"""
         all_ebs = self.list_endbits(company_id=company_id)
         total_items = len(all_ebs)
-        avail_items = sum(1 for e in all_ebs if (e.get("status") or "").upper() == "AVAILABLE")
+        avail_items = sum(1 for e in all_ebs if (e.get("status") or "").upper() in ("AVAILABLE", "PARTIALLY_USED") and float(e.get("available_qty") or 0) > 0)
         partial_items = sum(1 for e in all_ebs if (e.get("status") or "").upper() == "PARTIALLY_USED")
         consumed_items = sum(1 for e in all_ebs if (e.get("status") or "").upper() == "CONSUMED")
+        total_available_nos = sum(
+            int(round(float(e.get("available_qty") or 0)))
+            for e in all_ebs
+            if (e.get("status") or "").upper() in ("AVAILABLE", "PARTIALLY_USED") and float(e.get("available_qty") or 0) > 0
+        )
         total_parts_produced = sum(
             sum(p.get("parts_produced", 0) for p in e.get("parts_created", []))
             for e in all_ebs
@@ -2525,7 +2638,7 @@ class MOWorkflowEngine:
             "total_endbits": total_items,
             "total_records": total_items,
             "available_endbits": avail_items,
-            "total_available_nos": avail_items,
+            "total_available_nos": total_available_nos,
             "partially_used": partial_items,
             "consumed": consumed_items,
             "parts_produced": total_parts_produced,
@@ -2874,7 +2987,8 @@ class MOWorkflowEngine:
                 mo["is_standard_layout"] = is_std
             constraints_satisfied = bool(cs.get("all_satisfied", True))
             edit_yield = form_data.get("yield_pct") if "yield_pct" in form_data else mo.get("yield_pct")
-            routing = self.evaluate_workflow_path(is_std, constraints_satisfied, yield_pct=edit_yield)
+            mo_cid = mo.get("company_id") or mo.get("branch_code")
+            routing = self.evaluate_workflow_path(is_std, constraints_satisfied, yield_pct=edit_yield, company_id=mo_cid)
 
         audit_trail.append({
             "action": "EDITED",
@@ -3006,7 +3120,8 @@ class MOWorkflowEngine:
 
             constraints_satisfied = bool(cs.get("all_satisfied", True))
             resub_yield = form_data.get("yield_pct") if "yield_pct" in form_data else mo.get("yield_pct")
-            routing = self.evaluate_workflow_path(is_std, constraints_satisfied, yield_pct=resub_yield)
+            mo_cid = mo.get("company_id") or mo.get("branch_code")
+            routing = self.evaluate_workflow_path(is_std, constraints_satisfied, yield_pct=resub_yield, company_id=mo_cid)
 
         audit_trail.append({
             "action": "RESUBMITTED",
@@ -3047,14 +3162,15 @@ class MOWorkflowEngine:
     def get_stats(self, company_id=None):
         """Get summary counts for all departments filtered strictly by company_id"""
         mos = self.list_mos(company_id=company_id)
+        active_mos = [m for m in mos if str(m.get("status") or "").upper() != "CANCELLED"]
         return {
-            "total_mos": len(mos),
-            "pending_krysalis": sum(1 for m in mos if m.get("current_stage") == "KRYSALIS" and m.get("status") not in ("REJECTED", "CANCELLED")),
-            "pending_purchase": sum(1 for m in mos if m.get("current_stage") == "PURCHASE" and m.get("status") not in ("REJECTED", "CANCELLED")),
-            "pending_erp": sum(1 for m in mos if m.get("current_stage") == "ERP" and m.get("status") not in ("REJECTED", "CANCELLED")),
-            "released_to_erp": sum(1 for m in mos if m.get("status") == "RELEASED_TO_ERP"),
-            "rejected": sum(1 for m in mos if m.get("status") == "REJECTED"),
-            "cancelled": sum(1 for m in mos if m.get("status") == "CANCELLED")
+            "total_mos": len(active_mos),
+            "pending_krysalis": sum(1 for m in active_mos if m.get("current_stage") == "KRYSALIS" and m.get("status") != "REJECTED"),
+            "pending_purchase": sum(1 for m in active_mos if m.get("current_stage") == "PURCHASE" and m.get("status") != "REJECTED"),
+            "pending_erp": sum(1 for m in active_mos if m.get("current_stage") == "ERP" and m.get("status") != "REJECTED"),
+            "released_to_erp": sum(1 for m in active_mos if m.get("status") == "RELEASED_TO_ERP"),
+            "rejected": sum(1 for m in active_mos if m.get("status") == "REJECTED"),
+            "cancelled": sum(1 for m in mos if str(m.get("status") or "").upper() == "CANCELLED")
         }
 
     def _load_local(self):

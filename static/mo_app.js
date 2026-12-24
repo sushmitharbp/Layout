@@ -158,8 +158,8 @@ function updateRoleUI() {
 // Stats & Orders Loading
 async function loadStats() {
     try {
-        const cid = window.AUTH_COMPANY_ID || "";
-        const q = cid ? `?company_id=${encodeURIComponent(cid)}` : "";
+        const cid = window._activeUnit || window.AUTH_COMPANY_ID || "";
+        const q = (cid && cid !== "ALL") ? `?company_id=${encodeURIComponent(cid)}` : (cid === "ALL" ? `?company_id=ALL` : "");
         const [resMo, resEb] = await Promise.all([
             fetch(`/api/mo/stats${q}`),
             fetch(`/api/endbits/stats${q}`).catch(() => null)
@@ -194,15 +194,15 @@ async function loadStats() {
 
 async function loadOrders() {
     try {
-        const cid = window.AUTH_COMPANY_ID || "";
-        const q = cid ? `?company_id=${encodeURIComponent(cid)}` : "";
+        const cid = window._activeUnit || window.AUTH_COMPANY_ID || "";
+        const q = (cid && cid !== "ALL") ? `?company_id=${encodeURIComponent(cid)}` : (cid === "ALL" ? `?company_id=ALL` : "");
         const res = await fetch(`/api/mo/list${q}`);
         if (res.ok) {
             allOrders = await res.json();
             renderOrders();
             updateActionCount();
             const sideCount = document.getElementById("sideNavMoCount");
-            if (sideCount) sideCount.textContent = allOrders.length;
+            if (sideCount) sideCount.textContent = allOrders.filter(o => String(o.status || "").toUpperCase() !== "CANCELLED").length;
         }
     } catch (err) {
         console.error("Failed to load MO list:", err);
@@ -272,8 +272,17 @@ function onGlobalUnitChanged(newUnit) {
     const modalSel = document.getElementById("modalUnitSelect");
     if (modalSel) modalSel.value = unitVal;
 
-    // Re-filter table
-    renderOrders();
+    // Re-filter table & reload company-scoped stats/orders/endbits/tables
+    loadStats();
+    loadOrders();
+
+    const ebView = document.getElementById("endbitsStoreView");
+    if (ebView && ebView.style.display !== "none" && typeof loadEndbitsStoreData === "function") {
+        loadEndbitsStoreData();
+    }
+    if (typeof loadDbTablesOverview === "function") {
+        loadDbTablesOverview();
+    }
 
     // Refresh Summary page if currently open
     const sumSec = document.getElementById("summarySection");
@@ -504,9 +513,11 @@ function renderOrders() {
 
     // 6. Unit Dropdown Filter
     if (currentFilterUnit && currentFilterUnit.toLowerCase() !== "all") {
+        const targetUnit = currentFilterUnit.toUpperCase() === "PEPI2" ? "PEI2" : currentFilterUnit.toUpperCase();
         filtered = filtered.filter(o => {
-            const b = (o.branch_code || o.branch || "").toUpperCase();
-            return !b || b === currentFilterUnit.toUpperCase();
+            let b = (o.company_id || o.branch_code || o.branch || "PEPIPL").toUpperCase();
+            if (b === "PEPI2") b = "PEI2";
+            return b === targetUnit;
         });
     }
 
@@ -3646,6 +3657,9 @@ function renderReviewLayoutEndbits(mo) {
     if (!banner || !list) return;
 
     let ebList = mo.endbits;
+    if (typeof ebList === "string" && ebList.trim()) {
+        try { ebList = JSON.parse(ebList); } catch(e) { ebList = null; }
+    }
     if ((!ebList || !ebList.length) && mo.constraints_status && mo.constraints_status.endbits) {
         ebList = mo.constraints_status.endbits;
     }
@@ -6205,6 +6219,9 @@ function renderReviewEndbits(mo) {
     if (!sec || !grid) return;
 
     let ebList = mo.endbits;
+    if (typeof ebList === "string" && ebList.trim()) {
+        try { ebList = JSON.parse(ebList); } catch(e) { ebList = null; }
+    }
     if ((!ebList || !ebList.length) && mo.constraints_status && mo.constraints_status.endbits) {
         ebList = mo.constraints_status.endbits;
     }
@@ -6278,7 +6295,11 @@ async function loadEndbitsStoreData() {
     }
 
     try {
+        const cid = window._activeUnit || window.AUTH_COMPANY_ID || "";
         const queryParams = new URLSearchParams();
+        if (cid) {
+            queryParams.set("company_id", cid);
+        }
         if (currentEndbitFilterStatus && currentEndbitFilterStatus !== "ALL") {
             queryParams.set("status", currentEndbitFilterStatus);
         }
@@ -6286,9 +6307,10 @@ async function loadEndbitsStoreData() {
             queryParams.set("search", currentEndbitSearch);
         }
 
+        const statsQ = cid ? `?company_id=${encodeURIComponent(cid)}` : "";
         const [resList, resStats] = await Promise.all([
             fetch(`/api/endbits?${queryParams.toString()}`),
-            fetch("/api/endbits/stats")
+            fetch(`/api/endbits/stats${statsQ}`)
         ]);
 
         if (resStats.ok) {
@@ -7232,6 +7254,7 @@ async function submitAddRmForm(e) {
     try {
         const isEdit = Boolean(editingRmCode);
         if (isEdit) data.rm_code = editingRmCode;
+        data.company_id = window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
         const res = await fetch(isEdit ? "/api/rm/update" : "/api/rm/create", {
             method: "POST",
             headers: {
@@ -7250,9 +7273,16 @@ async function submitAddRmForm(e) {
                   `This RM is now active in the live store and ready for shearing production!`);
 
             closeAddRmModal();
+            if (!isEdit) {
+                currentDbPage = 1;
+                currentDbSearch = "";
+                const sInp = document.getElementById("dbSearchInput");
+                if (sInp) sInp.value = "";
+            }
             if (currentDbTable === "rm") {
                 await loadDbTableData();
             }
+            loadDbTablesOverview();
             await loadStats();
         } else {
             const err = await res.json();
@@ -7405,6 +7435,7 @@ async function submitAddPartForm(e) {
     try {
         const isEdit = Boolean(editingPartNo);
         if (isEdit) data.part_no = editingPartNo;
+        data.company_id = window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
         const res = await fetch(isEdit ? "/api/part/update" : "/api/part/create", {
             method: "POST",
             headers: {
@@ -7424,9 +7455,16 @@ async function submitAddPartForm(e) {
                   `This part is now available immediately in the Master Catalog, autocompletes, and live MO generation!`);
 
             closeAddPartModal();
+            if (!isEdit) {
+                currentDbPage = 1;
+                currentDbSearch = "";
+                const sInp = document.getElementById("dbSearchInput");
+                if (sInp) sInp.value = "";
+            }
             if (currentDbTable === "parts") {
                 await loadDbTableData();
             }
+            loadDbTablesOverview();
             await loadStats();
         } else {
             const err = await res.json();
@@ -7978,7 +8016,9 @@ async function populateEbMoDropdown(preselectedId = null) {
     if (!select) return;
 
     try {
-        const res = await fetch("/api/endbits");
+        const cid = window._activeUnit || window.AUTH_COMPANY_ID || "";
+        const ebQ = cid ? `?company_id=${encodeURIComponent(cid)}` : "";
+        const res = await fetch(`/api/endbits${ebQ}`);
         if (res.ok) {
             allEndbits = await res.json();
         }
