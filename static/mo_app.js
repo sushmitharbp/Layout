@@ -1422,6 +1422,12 @@ async function selectPartForModal(partNo) {
         return;
     }
     const cleanPartNo = partNo.trim();
+    const cleanUpper = cleanPartNo.toUpperCase();
+    if (window._selectingPartNo === cleanUpper) return;
+    if (selectedPartData && selectedPartData.part_no && selectedPartData.part_no.trim().toUpperCase() === cleanUpper) {
+        return;
+    }
+    window._selectingPartNo = cleanUpper;
     const input = document.getElementById("partNoInput");
     const dropdown = document.getElementById("partDropdownResults");
     if (input) input.value = cleanPartNo;
@@ -1592,6 +1598,8 @@ async function selectPartForModal(partNo) {
         }
     } catch (err) {
         console.error("Failed to load part details:", err);
+    } finally {
+        window._selectingPartNo = null;
     }
 }
 
@@ -10587,12 +10595,11 @@ async function openCutOptimizerForModal() {
     if (swEl) swEl.value = Math.min(sLen, sWid);
     if (kfEl) kfEl.value = 0;
 
-    if (multiSec) multiSec.style.display = "block";
-    if (multiCountEl) multiCountEl.textContent = currentCutOptPartsList.length;
-    renderOptMultiPartBadges(currentCutOptPartsList);
-
     if (currentCutOptPartsList.length > 1) {
         // Multi-Part Batch Mode
+        if (multiSec) multiSec.style.display = "block";
+        if (multiCountEl) multiCountEl.textContent = currentCutOptPartsList.length;
+        renderOptMultiPartBadges(currentCutOptPartsList);
         if (plEl) plEl.value = `${currentCutOptPartsList.length} Parts Batch`;
         if (blEl) {
             blEl.value = currentCutOptPartsList[0].length;
@@ -10603,6 +10610,7 @@ async function openCutOptimizerForModal() {
             bwEl.disabled = true;
         }
     } else {
+        if (multiSec) multiSec.style.display = "none";
         if (blEl) {
             blEl.value = Math.max(bLen, bWid);
             blEl.disabled = false;
@@ -10613,6 +10621,10 @@ async function openCutOptimizerForModal() {
         }
         if (plEl) plEl.value = partNo;
     }
+
+    // Show 2D Cut Optimizer modal
+    const modal = document.getElementById("cutOptimizerModal");
+    if (modal) modal.style.display = "flex";
 
     // Run optimization
     await run2DCutOptimization();
