@@ -607,9 +607,42 @@ def get_part_details(part_no):
                         break
 
         if db_part:
+            import concurrent.futures
             target_part_no = db_part.get("part_no") or part_clean
-            matching_rms = clean_db.get_rms_by_spec(grade=db_part.get("grade"), thickness=db_part.get("thickness"), branch=branch, company_id=company_id)
-            mrp_rec = clean_db.get_mrp_for_part(target_part_no, company_id=company_id) or clean_db.get_mrp_for_part(part_clean, company_id=company_id) or {}
+            clean_base_tmp = re.split(r'[-_\s]*ITEM[-_\s]*', str(db_part.get("part_no", "")), flags=re.IGNORECASE)[0].strip() or str(db_part.get("part_no", "")).split(" - ")[0].strip()
+
+            def _fetch_rms():
+                return clean_db.get_rms_by_spec(grade=db_part.get("grade"), thickness=db_part.get("thickness"), branch=branch, company_id=cid_norm)
+
+            def _fetch_mrp():
+                return clean_db.get_mrp_for_part(target_part_no, company_id=cid_norm) or clean_db.get_mrp_for_part(part_clean, company_id=cid_norm) or {}
+
+            def _fetch_wip():
+                try:
+                    from tara_erp_client import tara_erp_client
+                    return tara_erp_client.get_wip_stock_for_item(target_part_no, branch_code=branch)
+                except Exception:
+                    return {"wip_stock": 0.0, "categories": []}
+
+            def _fetch_ryg():
+                if str(branch or cid_norm or "PEPIPL").upper() != "PEPIPL":
+                    return None
+                try:
+                    from fg_reorder_service import fg_reorder_service
+                    return fg_reorder_service.get_fg_ryg_status_for_part(target_part_no or clean_base_tmp)
+                except Exception:
+                    return None
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                f_rms = pool.submit(_fetch_rms)
+                f_mrp = pool.submit(_fetch_mrp)
+                f_wip = pool.submit(_fetch_wip)
+                f_ryg = pool.submit(_fetch_ryg)
+                matching_rms = f_rms.result()
+                mrp_rec = f_mrp.result()
+                wip_res = f_wip.result()
+                fg_ryg_val = f_ryg.result()
+
             if not mrp_rec or not mrp_rec.get("monthly_schedule"):
                 try:
                     erp_mrp = ERP_STOCK_SERVICE.get_mrp_monthly_schedule(target_part_no) or ERP_STOCK_SERVICE.get_mrp_monthly_schedule(part_clean)
@@ -618,7 +651,7 @@ def get_part_details(part_no):
                         ms = chosen.get("monthly_schedule") or chosen
                         sched = float(ms.get("monthly_total") or ms.get("schedule_qty") or chosen.get("schedule_qty") or chosen.get("total_qty") or 0)
                         stk = float(ms.get("fg_pc_stock") or chosen.get("inhouse_erp_qty") or chosen.get("current_stock") or 0)
-                        mo_prod = clean_db.get_produced_qty_from_app_mo(target_part_no, company_id=company_id)
+                        mo_prod = clean_db.get_produced_qty_from_app_mo(target_part_no, company_id=cid_norm)
                         eff_stk = stk + mo_prod
                         mrp_rec = {
                             "monthly_schedule": int(sched),
@@ -692,23 +725,8 @@ def get_part_details(part_no):
                             "yield_pct": None
                         }
                     })
-            wip_stock_val = 0.0
-            wip_cats = []
-            try:
-                from tara_erp_client import tara_erp_client
-                wip_res = tara_erp_client.get_wip_stock_for_item(target_part_no, branch_code=branch)
-                wip_stock_val = wip_res.get("wip_stock", 0.0)
-                wip_cats = wip_res.get("categories", [])
-            except Exception:
-                pass
-
-            fg_ryg_val = None
-            if str(branch or company_id or "PEPIPL").upper() == "PEPIPL":
-                try:
-                    from fg_reorder_service import fg_reorder_service
-                    fg_ryg_val = fg_reorder_service.get_fg_ryg_status_for_part(target_part_no or clean_base)
-                except Exception:
-                    fg_ryg_val = None
+            wip_stock_val = wip_res.get("wip_stock", 0.0) if isinstance(wip_res, dict) else 0.0
+            wip_cats = wip_res.get("categories", []) if isinstance(wip_res, dict) else []
 
             return jsonify({
                 "base_part": clean_base,
@@ -3753,9 +3771,12 @@ else:
     import threading
     def _warm_tara_stock_on_boot():
         try:
-            time.sleep(1.5)
+            time.sleep(1.0)
             from tara_erp_client import tara_erp_client
+            from fg_reorder_service import fg_reorder_service
             tara_erp_client.fetch_stock_details()
+            fg_reorder_service.get_fg_ryg_data()
+            MO_ENGINE.list_mos(company_id="ALL")
         except Exception:
             pass
     threading.Thread(target=_warm_tara_stock_on_boot, daemon=True).start()

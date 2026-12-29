@@ -10,6 +10,7 @@ import json
 import time
 import math
 import concurrent.futures
+import threading
 from datetime import datetime
 import requests
 from dotenv import load_dotenv
@@ -198,7 +199,9 @@ class MOWorkflowEngine:
         self.session.mount("http://", adapter)
         self._cached_mos = None
         self._cache_time = 0
-        self._cache_ttl = 15.0  # 15s short TTL so multi-worker/Render requests always see newly created MOs promptly
+        self._cache_ttl = 180.0  # 3-min cache backed by 5s lightweight 1-row signature check
+        self._cached_sig = None
+        self._mos_lock = threading.Lock()
         self._cache_refreshing = False
         self.erp_service = None
 
@@ -906,79 +909,106 @@ class MOWorkflowEngine:
         return record
 
     def list_mos(self, role=None, stage=None, status=None, company_id=None):
-        """List MOs with optional filtering, company_id tenant isolation, and in-memory short TTL cache"""
+        """List MOs with optional filtering, company_id tenant isolation, single-flight lock & lightweight freshness check"""
         now = time.time()
-        if self._cached_mos is not None and (now - self._cache_time) < self._cache_ttl:
-            all_mos = self._cached_mos
-        else:
-            all_mos = []
-            fetched_from_supabase = False
-            if self.use_supabase:
-                # Use lightweight columns (~145KB instead of 41MB audit_trail base64 images) to save Render RAM & bandwidth
-                light_cols = "id,date,mo_no,rm_code,no_of_rm_sheets,parts_produced,parts_qty,endbits,endbit_weight,yield_pct,workflow_path,current_stage,status,remarks,created_at,updated_at,company_id,branch_code"
+        all_mos = None
+        if self._cached_mos is not None:
+            age = now - self._cache_time
+            if age < 5.0:
+                all_mos = self._cached_mos
+            elif age < self._cache_ttl and self.use_supabase:
                 try:
-                    page_size = 200
-                    offset = 0
-                    while True:
-                        res = self.session.get(
-                            f"{SUPABASE_URL}/rest/v1/app_mo?select={light_cols}&order=id.desc&limit={page_size}&offset={offset}",
-                            headers=self._get_supabase_headers(),
-                            timeout=15
-                        )
-                        if res.status_code == 200:
-                            batch = res.json() or []
-                            all_mos.extend(batch)
-                            fetched_from_supabase = True
-                            if len(batch) < page_size:
-                                break
-                            offset += page_size
-                        else:
-                            print(f"[MO Workflow] Supabase query error on app_mo offset={offset}: HTTP {res.status_code}")
-                            break
-                    # Attach erp_mo_number from lightweight erp_mo_reports (reference_no -> mo_doc_no)
-                    try:
-                        r_erp = self.session.get(
-                            f"{SUPABASE_URL}/rest/v1/erp_mo_reports?select=reference_no,mo_doc_no&order=id.desc&limit=500",
-                            headers=self._get_supabase_headers(),
-                            timeout=8
-                        )
-                        if r_erp.status_code == 200:
-                            erp_map = {}
-                            for er in (r_erp.json() or []):
-                                ref = str(er.get("reference_no") or "").strip()
-                                doc = str(er.get("mo_doc_no") or "").strip()
-                                if ref and doc and doc != ref and ref not in erp_map:
-                                    erp_map[ref] = doc
-                            for m in all_mos:
-                                m_no = str(m.get("mo_no") or m.get("mo_number") or "").strip()
-                                if m_no in erp_map:
-                                    m["erp_mo_number"] = erp_map[m_no]
-                    except Exception:
-                        pass
-                except Exception as e:
-                    print(f"[MO Workflow] Supabase query error on app_mo: {e}")
+                    sig_res = self.session.get(
+                        f"{SUPABASE_URL}/rest/v1/app_mo?select=id,updated_at&order=updated_at.desc.nullslast&limit=1",
+                        headers=self._get_supabase_headers(),
+                        timeout=3
+                    )
+                    if sig_res.status_code == 200:
+                        s_rows = sig_res.json() or []
+                        cur_sig = (s_rows[0].get("id"), s_rows[0].get("updated_at")) if s_rows else None
+                        if cur_sig == self._cached_sig:
+                            self._cache_time = now
+                            all_mos = self._cached_mos
+                except Exception:
+                    all_mos = self._cached_mos
 
-            # Supabase PostgreSQL is the primary database. Fall back to local backup only if Supabase is offline
-            if not fetched_from_supabase:
-                all_mos = self._load_local()
+        if all_mos is None:
+            with self._mos_lock:
+                now2 = time.time()
+                if self._cached_mos is not None and (now2 - self._cache_time) < 5.0:
+                    all_mos = self._cached_mos
+                else:
+                    all_mos = []
+                    fetched_from_supabase = False
+                    if self.use_supabase:
+                        # Use lightweight columns (~145KB instead of 41MB audit_trail base64 images) to save Render RAM & bandwidth
+                        light_cols = "id,date,mo_no,rm_code,no_of_rm_sheets,parts_produced,parts_qty,endbits,endbit_weight,yield_pct,workflow_path,current_stage,status,remarks,created_at,updated_at,company_id,branch_code"
+                        try:
+                            page_size = 200
+                            offset = 0
+                            while True:
+                                res = self.session.get(
+                                    f"{SUPABASE_URL}/rest/v1/app_mo?select={light_cols}&order=id.desc&limit={page_size}&offset={offset}",
+                                    headers=self._get_supabase_headers(),
+                                    timeout=15
+                                )
+                                if res.status_code == 200:
+                                    batch = res.json() or []
+                                    all_mos.extend(batch)
+                                    fetched_from_supabase = True
+                                    if len(batch) < page_size:
+                                        break
+                                    offset += page_size
+                                else:
+                                    print(f"[MO Workflow] Supabase query error on app_mo offset={offset}: HTTP {res.status_code}")
+                                    break
+                            # Attach erp_mo_number from lightweight erp_mo_reports (reference_no -> mo_doc_no)
+                            try:
+                                r_erp = self.session.get(
+                                    f"{SUPABASE_URL}/rest/v1/erp_mo_reports?select=reference_no,mo_doc_no&order=id.desc&limit=500",
+                                    headers=self._get_supabase_headers(),
+                                    timeout=8
+                                )
+                                if r_erp.status_code == 200:
+                                    erp_map = {}
+                                    for er in (r_erp.json() or []):
+                                        ref = str(er.get("reference_no") or "").strip()
+                                        doc = str(er.get("mo_doc_no") or "").strip()
+                                        if ref and doc and doc != ref and ref not in erp_map:
+                                            erp_map[ref] = doc
+                                    for m in all_mos:
+                                        m_no = str(m.get("mo_no") or m.get("mo_number") or "").strip()
+                                        if m_no in erp_map:
+                                            m["erp_mo_number"] = erp_map[m_no]
+                            except Exception:
+                                pass
+                        except Exception as e:
+                            print(f"[MO Workflow] Supabase query error on app_mo: {e}")
 
-            for m in all_mos:
-                self._normalize_mo(m)
-                # Strip heavy base64 screenshots from list cache (~38MB RAM saved); get_mo() fetches full image on demand
-                if isinstance(m, dict):
-                    if str(m.get("layout_doc_url") or "").startswith("data:image/"):
-                        m["has_layout_doc"] = True
-                        m["layout_doc_url"] = ""
-                    tr = m.get("audit_trail")
-                    if isinstance(tr, list):
-                        for entry in tr:
-                            if isinstance(entry, dict) and isinstance(entry.get("meta"), dict):
-                                if str(entry["meta"].get("layout_doc_url") or "").startswith("data:image/"):
-                                    entry["meta"]["layout_doc_url"] = ""
+                    # Supabase PostgreSQL is the primary database. Fall back to local backup only if Supabase is offline
+                    if not fetched_from_supabase:
+                        all_mos = self._load_local()
 
-            if fetched_from_supabase or not self.use_supabase:
-                self._cached_mos = all_mos
-                self._cache_time = now
+                    for m in all_mos:
+                        self._normalize_mo(m)
+                        # Strip heavy base64 screenshots from list cache (~38MB RAM saved); get_mo() fetches full image on demand
+                        if isinstance(m, dict):
+                            if str(m.get("layout_doc_url") or "").startswith("data:image/"):
+                                m["has_layout_doc"] = True
+                                m["layout_doc_url"] = ""
+                            tr = m.get("audit_trail")
+                            if isinstance(tr, list):
+                                for entry in tr:
+                                    if isinstance(entry, dict) and isinstance(entry.get("meta"), dict):
+                                        if str(entry["meta"].get("layout_doc_url") or "").startswith("data:image/"):
+                                            entry["meta"]["layout_doc_url"] = ""
+
+                    if fetched_from_supabase or not self.use_supabase:
+                        self._cached_mos = all_mos
+                        self._cache_time = time.time()
+                        if all_mos:
+                            latest = max(all_mos, key=lambda x: str(x.get("updated_at") or ""))
+                            self._cached_sig = (latest.get("id"), latest.get("updated_at"))
 
         mos = all_mos
         if company_id:
