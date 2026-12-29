@@ -10356,10 +10356,11 @@ async function openCutOptimizerForModal() {
     }
 
     // Helper to resolve blank dimensions from /api/part when row dims are missing
+    const _optCid = document.getElementById("modalUnitSelect")?.value || window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
     const _resolveRowPartDims = async (pNo, pThick) => {
         if (!pNo) return { l: 0, w: 0 };
         try {
-            const pRes = await fetch(`/api/part/${encodeURIComponent(pNo)}`);
+            const pRes = await fetch(`/api/part/${encodeURIComponent(pNo)}?company_id=${encodeURIComponent(_optCid)}`);
             if (pRes.ok) {
                 const pd = await pRes.json();
                 let rl = parseFloat(pd.length || 0);
@@ -10515,16 +10516,47 @@ async function openCutOptimizerForModal() {
     // Support multi-part layouts from standard layout record as well (preserved strictly for PEPIPL standard layout from layout_records)
     const activeOptComp = (window.AUTH_BRANCH_CODE || window.AUTH_COMPANY_ID || document.getElementById("modalUnitSelect")?.value || "PEPIPL").toUpperCase();
     const isPepiplOpt = (activeOptComp === "PEPIPL" || activeOptComp === "ALL");
+    const multiSec = document.getElementById("optMultiPartsSection");
     const multiCountEl = document.getElementById("optMultiPartsCount");
 
-    // Show modal immediately so user sees responsive feedback
-    const modal = document.getElementById("cutOptimizerModal");
-    if (modal) modal.style.display = "flex";
+    if (nonStdPartsList.length > 0) {
+        currentCutOptPartsList = nonStdPartsList;
+    } else if (isPepiplOpt && layoutRec && layoutRec.part2 && layoutRec.part2.part_no) {
+        const sheetsCnt = Math.max(1, parseFloat(document.getElementById("sheetsRequired")?.value) || 1);
+        const stdParts = [];
+        for (const pk of ["part1", "part2", "part3", "part4"]) {
+            const cp = layoutRec[pk];
+            if (!cp || !cp.part_no) continue;
+            const bs = cp.blank_size || {};
+            const cl = parseFloat(bs.length || 0);
+            const cw = parseFloat(bs.width || 0);
+            const cq = Math.max(1, Math.round((parseFloat(cp.blank_qty || 1)) * sheetsCnt));
+            if (cl > 0 && cw > 0) {
+                stdParts.push({ row_id: stdParts.length + 1, part_no: cp.part_no, length: Math.max(cl, cw), width: Math.min(cl, cw), qty: cq, is_base: pk === "part1" });
+            }
+        }
+        currentCutOptPartsList = stdParts.length > 0 ? stdParts : [{
+            row_id: 1,
+            part_no: partNo || "Part",
+            length: Math.max(bLen, bWid),
+            width: Math.min(bLen, bWid),
+            qty: Math.max(1, parseInt(document.getElementById("targetQtyManual")?.value || document.getElementById("targetQty")?.value || 1, 10)),
+            is_base: true
+        }];
+    } else {
+        currentCutOptPartsList = [{
+            row_id: 1,
+            part_no: partNo || "Part",
+            length: Math.max(bLen, bWid),
+            width: Math.min(bLen, bWid),
+            qty: Math.max(1, parseInt(document.getElementById("targetQtyManual")?.value || document.getElementById("targetQty")?.value || 1, 10)),
+            is_base: true
+        }];
+    }
 
-    // Populate Modal Inputs (Length >= Width)
-    const slEl = document.getElementById("optSheetLength");
-    const swEl = document.getElementById("optSheetWidth");
-    const blEl = document.getElementById("optBlankLength");
+    if (nonStdPartsList.length > 0) {
+        currentCutOptPartsList = nonStdPartsList;
+    } else if (isPepiplOpt && layoutRec && layoutRec.part2 && layoutRec.part2.part_no) {
     const bwEl = document.getElementById("optBlankWidth");
     const plEl = document.getElementById("optPartLabel");
     const kfEl = document.getElementById("optKerf");
