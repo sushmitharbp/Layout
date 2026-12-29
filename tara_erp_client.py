@@ -462,10 +462,10 @@ class TaraERPClient:
                 u = f"{self.base_url}/Stock_Details/?limit={page_limit}&offset={off}"
                 for attempt in range(3):
                     try:
-                        r = self.session.get(u, headers=headers, timeout=self.timeout)
+                        r = requests.get(u, headers=headers, timeout=self.timeout)
                         if r.status_code == 401:
                             h2 = {"Authorization": f"Bearer {self.get_access_token(force_refresh=True)}", "Accept": "application/json"}
-                            r = self.session.get(u, headers=h2, timeout=self.timeout)
+                            r = requests.get(u, headers=h2, timeout=self.timeout)
                         if r.status_code == 200:
                             d = r.json()
                             page_all = d.get("items") or []

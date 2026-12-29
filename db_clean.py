@@ -9,6 +9,7 @@ import json
 import re
 import time
 import logging
+import threading
 from datetime import datetime
 import requests
 from requests.adapters import HTTPAdapter
@@ -16,9 +17,32 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-_HTTP = requests.Session()
-_HTTP.mount("https://", HTTPAdapter(pool_connections=20, pool_maxsize=20))
-_HTTP.mount("http://", HTTPAdapter(pool_connections=20, pool_maxsize=20))
+_HTTP_LOCAL = threading.local()
+
+
+def _get_http_session():
+    sess = getattr(_HTTP_LOCAL, "session", None)
+    if sess is None:
+        sess = requests.Session()
+        sess.mount("https://", HTTPAdapter(pool_connections=10, pool_maxsize=10))
+        sess.mount("http://", HTTPAdapter(pool_connections=10, pool_maxsize=10))
+        _HTTP_LOCAL.session = sess
+    return sess
+
+
+class _ThreadLocalHTTP:
+    """Thread-safe proxy giving each Gunicorn worker thread its own requests.Session."""
+    def get(self, *args, **kwargs):
+        return _get_http_session().get(*args, **kwargs)
+
+    def post(self, *args, **kwargs):
+        return _get_http_session().post(*args, **kwargs)
+
+    def patch(self, *args, **kwargs):
+        return _get_http_session().patch(*args, **kwargs)
+
+
+_HTTP = _ThreadLocalHTTP()
 
 _APP_MOS_CACHE = {}
 _APP_MOS_CACHE_TTL = 1800.0

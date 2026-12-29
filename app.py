@@ -9,10 +9,13 @@ if not hasattr(werkzeug, '__version__'):
 import os
 import gzip
 import json
+import logging
 import re
 import time
 from datetime import datetime
 from flask import Flask, render_template, request, jsonify, send_from_directory, session, redirect, url_for
+
+logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "sheetlayout-super-secret-key-2026")
@@ -3766,15 +3769,5 @@ def cancel_laser_mo_endpoint(mo_number):
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)
-else:
-    # Pre-warm Tara ERP Stock_Details cache in background on Gunicorn/Render boot (+5.8MB RAM, 0 Supabase egress)
-    import threading
-    def _warm_tara_stock_on_boot():
-        try:
-            time.sleep(2.5)
-            from tara_erp_client import tara_erp_client
-            tara_erp_client.fetch_stock_details()
-        except Exception:
-            pass
-    threading.Thread(target=_warm_tara_stock_on_boot, daemon=True).start()
+# Note: Tara ERP Stock_Details is loaded lazily on demand to avoid boot-time CPU/socket contention on Render.
 

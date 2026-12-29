@@ -177,15 +177,29 @@ function updateRoleUI() {
 }
 
 // Stats & Orders Loading
+async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 async function loadStats() {
     try {
         const cid = window._activeUnit || window.AUTH_COMPANY_ID || "";
         const q = (cid && cid !== "ALL") ? `?company_id=${encodeURIComponent(cid)}` : (cid === "ALL" ? `?company_id=ALL` : "");
         const [resMo, resEb] = await Promise.all([
-            fetch(`/api/mo/stats${q}`),
-            fetch(`/api/endbits/stats${q}`).catch(() => null)
+            fetchWithTimeout(`/api/mo/stats${q}`, {}, 25000).catch(() => null),
+            fetchWithTimeout(`/api/endbits/stats${q}`, {}, 25000).catch(() => null)
         ]);
-        if (resMo.ok) {
+        if (resMo && resMo.status === 401) {
+            window.location.href = "/login";
+            return;
+        }
+        if (resMo && resMo.ok) {
             const stats = await resMo.json();
             document.getElementById("statTotal").textContent = stats.total_mos || 0;
             document.getElementById("statKrysalis").textContent = stats.pending_krysalis || 0;
@@ -217,18 +231,26 @@ async function loadOrders() {
     try {
         const cid = window._activeUnit || window.AUTH_COMPANY_ID || "";
         const q = (cid && cid !== "ALL") ? `?company_id=${encodeURIComponent(cid)}` : (cid === "ALL" ? `?company_id=ALL` : "");
-        const res = await fetch(`/api/mo/list${q}`);
+        const res = await fetchWithTimeout(`/api/mo/list${q}`, {}, 25000);
+        if (res.status === 401) {
+            window.location.href = "/login";
+            return;
+        }
         if (res.ok) {
             allOrders = await res.json();
             renderOrders();
             updateActionCount();
             const sideCount = document.getElementById("sideNavMoCount");
             if (sideCount) sideCount.textContent = allOrders.filter(o => String(o.status || "").toUpperCase() !== "CANCELLED").length;
+        } else {
+            const tbody = document.getElementById("moTableBody");
+            if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="loading-cell text-danger">Failed to load orders (HTTP ${res.status}). <button class="btn-outline btn-xs" onclick="loadOrders()">Retry</button></td></tr>`;
         }
     } catch (err) {
         console.error("Failed to load MO list:", err);
         const tbody = document.getElementById("moTableBody");
-        if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="loading-cell text-danger">Failed to load orders.</td></tr>`;
+        const msg = (err && err.name === "AbortError") ? "Request timed out while loading orders." : "Failed to load orders.";
+        if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="loading-cell text-danger">${msg} <button class="btn-outline btn-xs" onclick="loadOrders()">Retry</button></td></tr>`;
     }
 }
 
@@ -10554,9 +10576,9 @@ async function openCutOptimizerForModal() {
         }];
     }
 
-    if (nonStdPartsList.length > 0) {
-        currentCutOptPartsList = nonStdPartsList;
-    } else if (isPepiplOpt && layoutRec && layoutRec.part2 && layoutRec.part2.part_no) {
+    const slEl = document.getElementById("optSheetLength");
+    const swEl = document.getElementById("optSheetWidth");
+    const blEl = document.getElementById("optBlankLength");
     const bwEl = document.getElementById("optBlankWidth");
     const plEl = document.getElementById("optPartLabel");
     const kfEl = document.getElementById("optKerf");

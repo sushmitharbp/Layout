@@ -2037,7 +2037,7 @@ class MOWorkflowEngine:
         all_ebs = []
         if self.use_supabase:
             try:
-                res = self.session.get(
+                res = requests.get(
                     f"{SUPABASE_URL}/rest/v1/endbits?select=*&order=id.desc",
                     headers=self._get_supabase_headers(),
                     timeout=5
@@ -2702,9 +2702,9 @@ class MOWorkflowEngine:
             try:
                 base_u = f"{SUPABASE_URL}/rest/v1/{tbl_id}?limit=1"
                 u = f"{base_u}&company_id=eq.{cid}" if (cid and cid != "ALL") else base_u
-                res = self.session.get(u, headers=headers, timeout=2.5)
+                res = requests.get(u, headers=headers, timeout=2.5)
                 if res.status_code == 400 and u != base_u:
-                    res = self.session.get(base_u, headers=headers, timeout=2.5)
+                    res = requests.get(base_u, headers=headers, timeout=2.5)
                 cr = res.headers.get("content-range")
                 if cr and "/" in cr:
                     part = cr.split("/")[1]
