@@ -347,7 +347,8 @@
         .dept-card-btn.active.shearing { border-color: #2563eb; }
         .dept-card-btn.active.krysalis { border-color: #7c3aed; }
         .dept-card-btn.active.purchase { border-color: #d97706; }
-        .dept-card-btn.active.erp { border-color: #059669; }
+        .dept-card-btn.active.laser { border-color: #ea580c; }
+.dept-card-btn.active.erp { border-color: #059669; }
 
         .dept-card-icon {
             width: 32px;
@@ -363,7 +364,8 @@
         .shearing .dept-card-icon { background: #dbeafe; color: #1e40af; }
         .krysalis .dept-card-icon { background: #ede9fe; color: #5b21b6; }
         .purchase .dept-card-icon { background: #fef3c7; color: #92400e; }
-        .erp .dept-card-icon { background: #d1fae5; color: #065f46; }
+        .laser .dept-card-icon { background: #ffedd5; color: #c2410c; }
+.erp .dept-card-icon { background: #d1fae5; color: #065f46; }
 
         .dept-card-text strong {
             display: block;
@@ -519,7 +521,7 @@
                     </div>
                 </div>
 
-                <!-- 2. Department Workspace (1 in 4) -->
+                <!-- 2. Department Workspace (1 in 5) -->
                 <div class="form-group">
                     <label>
                         <span>Department Workspace <span style="color: #ef4444;">* (1 in 4)</span></span>
@@ -532,6 +534,15 @@
                             <div class="dept-card-text">
                                 <strong>Shearing Floor</strong>
                                 <span>Initiate MOs &amp; Cut</span>
+                            </div>
+                        </div>
+
+                        <!-- 2. Laser (Temporarily hidden) -->
+                        <div class="dept-card-btn laser" style="display: none;" onclick="selectDepartment('laser')">
+                            <div class="dept-card-icon"><i class="fa-solid fa-bolt"></i></div>
+                            <div class="dept-card-text">
+                                <strong>Laser Floor</strong>
+                                <span>RM &amp; Layout MO</span>
                             </div>
                         </div>
 
@@ -591,6 +602,7 @@
     <script>
         const DEPT_NAMES = {
             shearing: "Shearing Production",
+            laser: "Laser Production",
             krysalis: "Consultants (Krysalis)",
             purchase: "Purchase Team",
             erp: "ERP Master Gateway"

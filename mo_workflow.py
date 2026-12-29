@@ -22,6 +22,8 @@ SUPABASE_URL = (os.getenv("SUPABASE_URL") or DEFAULT_SUPABASE_URL).rstrip("/")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY") or os.getenv("SUPABASE_ANON_KEY") or DEFAULT_SUPABASE_KEY
 LOCAL_MO_FILE = "data_mo_store.json"
 LOCAL_ENDBITS_FILE = "data_endbits_store.json"
+LOCAL_LASER_MO_FILE = "data_laser_mos_store.json"
+LOCAL_LASER_LAYOUTS_FILE = "data_laser_layouts_store.json"
 from cut_optimizer import calculate_max_guillotine_capacity
 
 
@@ -148,6 +150,14 @@ ROLES = {
         "can_create": True,
         "can_approve_stages": []
     },
+    "laser": {
+        "id": "laser",
+        "name": "Laser (Production) Team",
+        "badge": "Laser Cutting",
+        "icon": "fa-bolt",
+        "can_create": True,
+        "can_approve_stages": []
+    },
     "krysalis": {
         "id": "krysalis",
         "name": "Consultants (Krysalis) Team",
@@ -188,7 +198,7 @@ class MOWorkflowEngine:
         self.session.mount("http://", adapter)
         self._cached_mos = None
         self._cache_time = 0
-        self._cache_ttl = 3600.0  # 1-hour in-memory cache (updated in-place on MO mutations to save Supabase egress)
+        self._cache_ttl = 15.0  # 15s short TTL so multi-worker/Render requests always see newly created MOs promptly
         self._cache_refreshing = False
         self.erp_service = None
 
@@ -422,6 +432,10 @@ class MOWorkflowEngine:
                     if meta.get("layout_name"):
                         mo["layout_name"] = meta["layout_name"]
 
+        if mo.get("is_standard_layout") is None:
+            wp_u = str(mo.get("workflow_path") or "").upper()
+            mo["is_standard_layout"] = ("KRYSALIS" not in wp_u)
+
         if mo.get("yield_pct") is None:
             c_status = mo.get("constraints_status")
             if isinstance(c_status, dict):
@@ -599,43 +613,34 @@ class MOWorkflowEngine:
     def evaluate_workflow_path(self, is_standard_layout, constraints_satisfied, yield_pct=None, company_id=None):
         """
         Determines the approval pipeline based on rules:
-        1. Yield > 96% (Standard or Non-Standard) OR Standard layout:
-           - All constraints satisfied -> DIRECT_ERP (Shearing -> ERP)
-           - Any constraint failed     -> PURCHASE_ERP (Shearing -> Purchase -> ERP) [or DIRECT_ERP for PEI2]
-        2. Non-Standard (Yield <= 96% or unknown):
+        1. Non-Standard layout (any Yield %, including > 96%):
            - PEPIPL -> KRYSALIS_PURCHASE_ERP (Shearing -> Krysalis -> Purchase -> ERP)
            - PEI2   -> KRYSALIS_ERP (Shearing -> Krysalis -> ERP, no Purchase team in PEI2)
+        2. Standard layout:
+           - All constraints satisfied -> DIRECT_ERP (Shearing -> ERP)
+           - Any constraint failed     -> PURCHASE_ERP (Shearing -> Purchase -> ERP) [or DIRECT_ERP for PEI2]
         """
         cid = (company_id or "").strip().upper()
         if cid == "PEPI2":
             cid = "PEI2"
         no_purchase_team = (cid == "PEI2")
 
-        y_val = None
-        if yield_pct is not None and str(yield_pct).strip() not in ("", "N/A", "None"):
-            try:
-                y_val = float(str(yield_pct).replace("%", "").strip())
-            except (ValueError, TypeError):
-                y_val = None
-
-        high_yield_bypass = (y_val is not None and y_val > 96.0)
-
-        if not is_standard_layout and not high_yield_bypass:
+        if not is_standard_layout:
             if no_purchase_team:
                 return {
                     "path": "KRYSALIS_ERP",
                     "first_stage": "KRYSALIS",
                     "status": "PENDING_KRYSALIS",
-                    "description": "Non-standard layout (Yield <= 96%) for PEI2 routes to Krysalis review, then directly to ERP approval (no Purchase stage)."
+                    "description": "Non-standard layout for PEI2 routes to Krysalis review, then directly to ERP approval (no Purchase stage)."
                 }
             return {
                 "path": "KRYSALIS_PURCHASE_ERP",
                 "first_stage": "KRYSALIS",
                 "status": "PENDING_KRYSALIS",
                 "description": (
-                    "Non-standard layout (Yield <= 96%) with failed constraints requires Krysalis review, Purchase clearance, and final ERP approval."
+                    "Non-standard layout with failed constraints requires Krysalis review, Purchase clearance, and final ERP approval."
                     if not constraints_satisfied
-                    else "Non-standard layout (Yield <= 96%) routes to Krysalis review, Purchase clearance, and final ERP approval."
+                    else "Non-standard layout routes to Krysalis review, Purchase clearance, and final ERP approval."
                 )
             }
         
@@ -654,11 +659,7 @@ class MOWorkflowEngine:
             "description": (
                 "PEI2 order routed directly to ERP approval (no Purchase stage)."
                 if (no_purchase_team and not constraints_satisfied)
-                else (
-                    f"High-yield layout ({y_val:.1f}% > 96%) with all constraints satisfied. Fast-tracked directly to ERP approval."
-                    if (not is_standard_layout and high_yield_bypass)
-                    else "Standardized layout with all constraints satisfied. Fast-tracked directly to ERP approval."
-                )
+                else "Standardized layout with all constraints satisfied. Fast-tracked directly to ERP approval."
             )
         }
 
@@ -2859,6 +2860,11 @@ class MOWorkflowEngine:
         stage = str(mo.get("current_stage") or "").upper()
         if status in ("RELEASED_TO_ERP", "RELEASED", "COMPLETED") or stage == "COMPLETED":
             return True
+        wp = str(mo.get("workflow_path") or "").upper()
+        if wp.startswith("KRYSALIS_") and stage in ("PURCHASE", "ERP") and status != "REJECTED":
+            return True
+        if wp == "PURCHASE_ERP" and stage == "ERP" and status != "REJECTED":
+            return True
         trail = mo.get("audit_trail") or []
         if isinstance(trail, str):
             try:
@@ -2878,7 +2884,41 @@ class MOWorkflowEngine:
 
     def _apply_mo_form_updates(self, mo, form_data):
         """Apply editable MO fields from form_data onto mo dict and keep parts_produced in sync."""
-        if "target_qty" in form_data and str(form_data["target_qty"]).strip():
+        raw_parts = form_data.get("parts")
+        if raw_parts is not None:
+            parsed_parts = None
+            if isinstance(raw_parts, str) and raw_parts.strip():
+                try:
+                    parsed_parts = json.loads(raw_parts)
+                except Exception:
+                    parsed_parts = None
+            elif isinstance(raw_parts, list):
+                parsed_parts = raw_parts
+            if isinstance(parsed_parts, list) and len(parsed_parts) > 0:
+                cleaned_parts = []
+                total_p_qty = 0
+                for idx, p in enumerate(parsed_parts):
+                    if not isinstance(p, dict):
+                        continue
+                    p_no = str(p.get("part_no") or p.get("child_part_no") or "").strip()
+                    if not p_no:
+                        continue
+                    p_qty = max(1, int(float(p.get("target_qty") or p.get("qty") or 1)))
+                    p_copy = dict(p)
+                    p_copy["part_no"] = p_no
+                    p_copy["target_qty"] = p_qty
+                    p_copy["qty"] = p_qty
+                    if "is_base" not in p_copy:
+                        p_copy["is_base"] = (idx == 0)
+                    cleaned_parts.append(p_copy)
+                    total_p_qty += p_qty
+                if cleaned_parts:
+                    mo["parts"] = cleaned_parts
+                    mo["parts_produced"] = cleaned_parts
+                    mo["part_no"] = cleaned_parts[0]["part_no"]
+                    mo["target_qty"] = total_p_qty
+
+        if "target_qty" in form_data and str(form_data["target_qty"]).strip() and not raw_parts:
             try:
                 new_qty = int(float(form_data["target_qty"]))
                 mo["target_qty"] = new_qty
@@ -2886,6 +2926,8 @@ class MOWorkflowEngine:
                 if isinstance(parts_list, list) and len(parts_list) == 1 and isinstance(parts_list[0], dict):
                     parts_list[0]["target_qty"] = new_qty
                     parts_list[0]["qty"] = new_qty
+                    mo["parts"] = parts_list
+                    mo["parts_produced"] = parts_list
             except (ValueError, TypeError):
                 pass
 
@@ -3250,4 +3292,589 @@ class MOWorkflowEngine:
                 print(f"[MO Workflow] Error updating app_mo: {e}")
         else:
             self._save_local(mo)
+
+    # ========================================================================
+    # LASER MO WORKFLOW (SEPARATE FROM SHEARING / NO OPTICUTER / NO KRYSALIS)
+    # ========================================================================
+
+    # ========================================================================
+    # LASER LAYOUTS (ONE-TIME SETUP, REUSED FOR LASER MO CREATION)
+    # ========================================================================
+
+    def _ensure_laser_layouts_store(self):
+        if not os.path.exists(LOCAL_LASER_LAYOUTS_FILE):
+            with open(LOCAL_LASER_LAYOUTS_FILE, "w", encoding="utf-8") as f:
+                json.dump([], f, indent=2)
+
+    def _load_laser_layouts_local(self):
+        self._ensure_laser_layouts_store()
+        try:
+            with open(LOCAL_LASER_LAYOUTS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, list) else []
+        except Exception:
+            return []
+
+    def _save_laser_layouts_local(self, layouts):
+        self._ensure_laser_layouts_store()
+        with open(LOCAL_LASER_LAYOUTS_FILE, "w", encoding="utf-8") as f:
+            json.dump(layouts, f, indent=2)
+
+    def list_laser_layouts(self, company_id=None):
+        layouts = self._load_laser_layouts_local()
+        if company_id:
+            c_id = str(company_id).strip().upper()
+            if c_id == "PEPI2":
+                c_id = "PEI2"
+            if c_id != "ALL":
+                layouts = [
+                    l for l in layouts
+                    if (l.get("company_id") or l.get("branch_code") or "PEPIPL").strip().upper() == c_id
+                ]
+        return layouts
+
+    def get_laser_layout(self, layout_id):
+        if not layout_id:
+            return None
+        clean = str(layout_id).strip()
+        for l in self._load_laser_layouts_local():
+            if str(l.get("id") or "") == clean or str(l.get("layout_name") or "").strip().lower() == clean.lower():
+                return l
+        return None
+
+    def create_laser_layout(self, data, created_by_role="laser"):
+        company_id = (data.get("company_id") or data.get("branch_code") or "PEPIPL").strip().upper()
+        if company_id == "PEPI2":
+            company_id = "PEI2"
+        layout_name = (data.get("layout_name") or "").strip()
+        rm_erp = (data.get("rm_erp") or "").strip()
+        parts = data.get("parts") or []
+        if not layout_name:
+            return None, "Layout / Nesting Name is required."
+        if not rm_erp:
+            return None, "Raw Material (RM) sheet is required."
+        if not isinstance(parts, list) or len(parts) == 0:
+            return None, "Please add at least one part to this Laser Layout."
+
+        existing = self._load_laser_layouts_local()
+        for l in existing:
+            l_cid = (l.get("company_id") or "PEPIPL").strip().upper()
+            if l_cid == company_id and str(l.get("layout_name") or "").strip().lower() == layout_name.lower():
+                return None, f"Laser Layout '{layout_name}' already exists for {company_id}."
+
+        now_iso = datetime.utcnow().isoformat() + "Z"
+        lid = f"LL-{int(time.time()*1000)}"
+        sheet_wt = float(data.get("rm_sheet_weight") or 0)
+        part_wt_per_sh = sum((float(p.get("qty_per_sheet") or 1) * float(p.get("weight_kg") or 0)) for p in parts)
+        est_yield = round(min(100.0, (part_wt_per_sh / sheet_wt) * 100.0), 2) if sheet_wt > 0 else 0.0
+
+        rec = {
+            "id": lid,
+            "company_id": company_id,
+            "branch_code": company_id,
+            "layout_name": layout_name,
+            "rm_erp": rm_erp,
+            "grade": (data.get("grade") or "").strip().upper(),
+            "thickness": data.get("thickness"),
+            "length": data.get("length"),
+            "width": data.get("width"),
+            "rm_sheet_weight": sheet_wt,
+            "is_standard_layout": bool(data.get("is_standard_layout", True)),
+            "layout_doc_url": data.get("layout_doc_url", ""),
+            "layout_doc_filename": data.get("layout_doc_filename", ""),
+            "parts": parts,
+            "est_yield_pct": est_yield,
+            "created_by": created_by_role,
+            "created_at": now_iso
+        }
+        existing.insert(0, rec)
+        self._save_laser_layouts_local(existing)
+        return rec, None
+
+    def update_laser_layout(self, layout_id, data, role="laser"):
+        if role not in ("laser", "erp"):
+            return None, "Unauthorized: Only Laser or ERP teams can edit Laser Layouts."
+        layouts = self._load_laser_layouts_local()
+        target_idx = None
+        for idx, l in enumerate(layouts):
+            if str(l.get("id") or "") == str(layout_id):
+                target_idx = idx
+                break
+        if target_idx is None:
+            return None, "Laser Layout not found."
+
+        cur = layouts[target_idx]
+        layout_name = (data.get("layout_name") or cur.get("layout_name") or "").strip()
+        rm_erp = (data.get("rm_erp") or cur.get("rm_erp") or "").strip()
+        parts = data.get("parts") if isinstance(data.get("parts"), list) else cur.get("parts", [])
+        if not layout_name:
+            return None, "Layout / Nesting Name is required."
+        if not rm_erp:
+            return None, "Raw Material (RM) sheet is required."
+        if not parts:
+            return None, "Please add at least one part to this Laser Layout."
+
+        cid = (cur.get("company_id") or "PEPIPL").strip().upper()
+        for idx, l in enumerate(layouts):
+            if idx != target_idx and (l.get("company_id") or "PEPIPL").strip().upper() == cid:
+                if str(l.get("layout_name") or "").strip().lower() == layout_name.lower():
+                    return None, f"Laser Layout '{layout_name}' already exists for {cid}."
+
+        sheet_wt = float(data.get("rm_sheet_weight") if data.get("rm_sheet_weight") is not None else (cur.get("rm_sheet_weight") or 0))
+        part_wt_per_sh = sum((float(p.get("qty_per_sheet") or 1) * float(p.get("weight_kg") or 0)) for p in parts)
+        est_yield = round(min(100.0, (part_wt_per_sh / sheet_wt) * 100.0), 2) if sheet_wt > 0 else 0.0
+
+        cur.update({
+            "layout_name": layout_name,
+            "rm_erp": rm_erp,
+            "grade": (data.get("grade") if data.get("grade") is not None else cur.get("grade", "")).strip().upper(),
+            "thickness": data.get("thickness") if data.get("thickness") is not None else cur.get("thickness"),
+            "length": data.get("length") if data.get("length") is not None else cur.get("length"),
+            "width": data.get("width") if data.get("width") is not None else cur.get("width"),
+            "rm_sheet_weight": sheet_wt,
+            "is_standard_layout": bool(data.get("is_standard_layout", cur.get("is_standard_layout", True))),
+            "parts": parts,
+            "est_yield_pct": est_yield,
+            "updated_at": datetime.utcnow().isoformat() + "Z"
+        })
+        if data.get("layout_doc_url"):
+            cur["layout_doc_url"] = data["layout_doc_url"]
+            cur["layout_doc_filename"] = data.get("layout_doc_filename", cur.get("layout_doc_filename", ""))
+
+        layouts[target_idx] = cur
+        self._save_laser_layouts_local(layouts)
+        return cur, None
+
+    def delete_laser_layout(self, layout_id, role="laser"):
+        if role not in ("laser", "erp"):
+            return False, "Unauthorized: Only Laser or ERP teams can delete Laser Layouts."
+        layouts = self._load_laser_layouts_local()
+        new_list = [l for l in layouts if str(l.get("id") or "") != str(layout_id)]
+        if len(new_list) == len(layouts):
+            return False, "Laser Layout not found."
+        self._save_laser_layouts_local(new_list)
+        return True, None
+
+    def _ensure_laser_store(self):
+        if not os.path.exists(LOCAL_LASER_MO_FILE):
+            with open(LOCAL_LASER_MO_FILE, "w", encoding="utf-8") as f:
+                json.dump([], f, indent=2)
+
+    def _load_laser_mos_local(self):
+        self._ensure_laser_store()
+        try:
+            with open(LOCAL_LASER_MO_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data if isinstance(data, list) else []
+        except Exception:
+            return []
+
+    def _save_laser_mos_local(self, mos):
+        self._ensure_laser_store()
+        with open(LOCAL_LASER_MO_FILE, "w", encoding="utf-8") as f:
+            json.dump(mos, f, indent=2)
+
+    def evaluate_laser_workflow_path(self, constraints_satisfied, company_id=None):
+        """
+        Laser MO routing (Purchase & ERP only — Krysalis is never required for Laser):
+        - PEI2 (no Purchase team): always DIRECT_ERP (Laser -> ERP)
+        - PEPIPL:
+            - All constraints satisfied -> DIRECT_ERP (Laser -> ERP)
+            - Any constraint failed     -> PURCHASE_ERP (Laser -> Purchase -> ERP)
+        """
+        cid = (company_id or "").strip().upper()
+        if cid == "PEPI2":
+            cid = "PEI2"
+        if cid == "PEI2" or constraints_satisfied:
+            return {
+                "path": "DIRECT_ERP",
+                "first_stage": "ERP",
+                "status": "PENDING_ERP",
+                "description": (
+                    "PEI2 Laser MO routed directly to ERP approval (no Purchase stage)."
+                    if cid == "PEI2"
+                    else "Laser MO with all constraints satisfied routed directly to ERP approval."
+                )
+            }
+        return {
+            "path": "PURCHASE_ERP",
+            "first_stage": "PURCHASE",
+            "status": "PENDING_PURCHASE",
+            "description": "Laser MO constraint check failed. Requires Purchase clearance before ERP approval."
+        }
+
+    def list_laser_mos(self, role=None, stage=None, status=None, company_id=None):
+        """List Laser MOs filtered by company_id, stage, status, and role."""
+        mos = self._load_laser_mos_local()
+        if company_id:
+            c_id = str(company_id).strip().upper()
+            if c_id == "PEPI2":
+                c_id = "PEI2"
+            if c_id != "ALL":
+                mos = [
+                    m for m in mos
+                    if (m.get("company_id") or m.get("branch_code") or "PEPIPL").strip().upper() == c_id
+                ]
+        if stage:
+            mos = [m for m in mos if m.get("current_stage") == stage]
+        if status:
+            mos = [m for m in mos if m.get("status") == status]
+        if role:
+            r_low = role.lower()
+            if r_low == "purchase":
+                mos = [m for m in mos if "PURCHASE" in str(m.get("workflow_path") or "")]
+        return mos
+
+    def get_laser_mo(self, mo_number):
+        if not mo_number:
+            return None
+        clean = str(mo_number).strip().upper()
+        for m in self._load_laser_mos_local():
+            if str(m.get("mo_number") or "").strip().upper() == clean:
+                return m
+        return None
+
+    def get_laser_stats(self, company_id=None):
+        mos = self.list_laser_mos(company_id=company_id)
+        active = [m for m in mos if str(m.get("status") or "").upper() != "CANCELLED"]
+        return {
+            "total_mos": len(active),
+            "pending_purchase": sum(1 for m in active if m.get("current_stage") == "PURCHASE" and m.get("status") != "REJECTED"),
+            "pending_erp": sum(1 for m in active if m.get("current_stage") == "ERP" and m.get("status") != "REJECTED"),
+            "released_to_erp": sum(1 for m in active if m.get("status") == "RELEASED_TO_ERP"),
+            "rejected": sum(1 for m in active if m.get("status") == "REJECTED"),
+            "cancelled": sum(1 for m in mos if str(m.get("status") or "").upper() == "CANCELLED")
+        }
+
+    def create_laser_mo(self, mo_data, created_by_role="laser"):
+        """Create a new Laser MO from RM + Layout + added parts (no OptiCutter, no Krysalis)."""
+        company_id = (mo_data.get("company_id") or mo_data.get("branch_code") or "PEPIPL").strip().upper()
+        if company_id == "PEPI2":
+            company_id = "PEI2"
+        branch_code = company_id
+
+        rm_erp = (mo_data.get("rm_erp") or "").strip()
+        if not rm_erp:
+            return None, "Raw Material (RM) sheet is required."
+
+        parts = mo_data.get("parts") or []
+        if isinstance(parts, str):
+            try:
+                parts = json.loads(parts)
+            except Exception:
+                parts = []
+        if not isinstance(parts, list) or len(parts) == 0:
+            return None, "Please add at least one part to the layout before creating a Laser MO."
+
+        sheets_required = max(1, int(float(mo_data.get("sheets_required") or 1)))
+        is_std = bool(mo_data.get("is_standard_layout", True))
+        layout_name = (mo_data.get("layout_name") or "").strip() or "Laser Nesting"
+
+        constraints = mo_data.get("constraints_status") or {"all_satisfied": True, "failed_constraints": []}
+        if isinstance(constraints, str):
+            try:
+                constraints = json.loads(constraints)
+            except Exception:
+                constraints = {"all_satisfied": True, "failed_constraints": []}
+        constraints_satisfied = bool(constraints.get("all_satisfied", True))
+
+        # Check FG RYG status for Purchase routing (if PEPIPL)
+        if company_id != "PEI2":
+            try:
+                from fg_reorder_service import fg_reorder_service
+                for lp in parts:
+                    cp = lp.get("part_no") or lp.get("base_part")
+                    if not cp:
+                        continue
+                    res = fg_reorder_service.get_fg_ryg_status_for_part(cp)
+                    if res and res.get("requires_purchase_approval"):
+                        failed_list = list(constraints.get("failed_constraints") or [])
+                        reason = f"FG Stock {res['status']} ({res['part_no']}: {res['pipeline_total']}/{res['toc_qty']})"
+                        if reason not in failed_list:
+                            failed_list.append(reason)
+                        constraints["failed_constraints"] = failed_list
+                        constraints["fg_ryg_status"] = res["status"]
+                        constraints["all_satisfied"] = False
+                        constraints_satisfied = False
+                        break
+            except Exception:
+                pass
+
+        routing = self.evaluate_laser_workflow_path(constraints_satisfied, company_id=company_id)
+        now_iso = datetime.utcnow().isoformat() + "Z"
+
+        existing = self._load_laser_mos_local()
+        seq = len(existing) + 1
+        existing_nums = {str(m.get("mo_number") or "").upper() for m in existing}
+        while f"LMO-{datetime.utcnow().year}-{seq:04d}" in existing_nums:
+            seq += 1
+        mo_id = f"LMO-{datetime.utcnow().year}-{seq:04d}"
+
+        total_qty = sum(int(float(p.get("total_qty") or (float(p.get("qty_per_sheet") or p.get("offtake") or 1) * sheets_required))) for p in parts)
+        p0 = parts[0]
+        part_summary = p0.get("part_no", "") if len(parts) == 1 else f"{p0.get('part_no', '')} (+{len(parts)-1} more)"
+
+        audit_entry = {
+            "action": "CREATED",
+            "actor_role": created_by_role,
+            "actor_name": ROLES.get(created_by_role, {}).get("name", "Laser Team"),
+            "timestamp": now_iso,
+            "stage": routing["first_stage"],
+            "company_id": company_id,
+            "remarks": mo_data.get("notes") or f"Laser MO initiated ({layout_name}). Routing: {routing['description']}"
+        }
+
+        record = {
+            "id": seq,
+            "mo_number": mo_id,
+            "mo_type": "LASER",
+            "company_id": company_id,
+            "branch_code": branch_code,
+            "date": now_iso[:10],
+            "part_no": part_summary,
+            "base_part": p0.get("base_part") or p0.get("part_no", ""),
+            "parts": parts,
+            "rm_erp": rm_erp,
+            "grade": (mo_data.get("grade") or p0.get("grade") or "").strip().upper(),
+            "thickness": mo_data.get("thickness") or p0.get("thickness"),
+            "length": mo_data.get("length"),
+            "width": mo_data.get("width"),
+            "rm_sheet_weight": float(mo_data.get("rm_sheet_weight") or 0),
+            "layout_name": layout_name,
+            "is_standard_layout": is_std,
+            "layout_doc_url": mo_data.get("layout_doc_url", ""),
+            "layout_doc_filename": mo_data.get("layout_doc_filename", ""),
+            "sheets_required": sheets_required,
+            "target_qty": total_qty,
+            "yield_pct": round(float(mo_data.get("yield_pct") or 0), 2),
+            "scrap_weight": round(float(mo_data.get("scrap_weight") or 0), 3),
+            "constraints_status": constraints,
+            "workflow_path": routing["path"],
+            "current_stage": routing["first_stage"],
+            "status": routing["status"],
+            "notes": mo_data.get("notes", ""),
+            "audit_trail": [audit_entry],
+            "created_by": created_by_role,
+            "created_at": now_iso,
+            "updated_at": now_iso,
+            "stock_deducted": False
+        }
+
+        existing.insert(0, record)
+        self._save_laser_mos_local(existing)
+
+        target_role = routing["first_stage"].lower()
+        role_name = ROLES.get(target_role, {}).get("name", routing["first_stage"])
+        self.notification_engine.create_notification(
+            target_role=target_role,
+            notif_type="MO_CREATED",
+            mo_number=mo_id,
+            title=f"New Laser MO {mo_id} Received",
+            message=f"Laser MO {mo_id} ({part_summary} on {rm_erp}) created by Laser Team. Assigned to {role_name} for clearance.",
+            sender_role=created_by_role,
+            sender_name=ROLES.get(created_by_role, {}).get("name", "Laser Team"),
+            priority="normal",
+            extra_data={"part_no": part_summary, "stage": routing["first_stage"], "is_laser": True},
+            company_id=company_id
+        )
+        return record, None
+
+    def _save_laser_mo_record(self, mo):
+        all_mos = self._load_laser_mos_local()
+        for idx, m in enumerate(all_mos):
+            if str(m.get("mo_number") or "").upper() == str(mo.get("mo_number") or "").upper():
+                all_mos[idx] = mo
+                break
+        self._save_laser_mos_local(all_mos)
+
+    def approve_laser_mo(self, mo_number, role, remarks="Approved", erp_mo_number=None):
+        mo = self.get_laser_mo(mo_number)
+        if not mo:
+            return None, "Laser MO not found."
+        current_stage = mo.get("current_stage")
+        allowed_stages = ROLES.get(role, {}).get("can_approve_stages", [])
+        if current_stage not in allowed_stages:
+            return None, f"Unauthorized: Role '{role}' cannot approve stage '{current_stage}'."
+        if mo.get("status") in ("RELEASED_TO_ERP", "REJECTED", "CANCELLED"):
+            return None, f"Cannot approve Laser MO in status '{mo.get('status')}'."
+
+        now_iso = datetime.utcnow().isoformat() + "Z"
+        if current_stage == "PURCHASE":
+            next_stage = "ERP"
+            next_status = "PENDING_ERP"
+        else:
+            next_stage = "COMPLETED"
+            next_status = "RELEASED_TO_ERP"
+            if erp_mo_number:
+                mo["erp_mo_number"] = str(erp_mo_number).strip()
+                remarks = f"{remarks} [ERP System MO #: {mo['erp_mo_number']}]"
+            if self.use_supabase and not mo.get("stock_deducted"):
+                try:
+                    import db_clean as clean_db
+                    rm_code = (mo.get("rm_erp") or "").strip()
+                    sheets = float(mo.get("sheets_required") or 0)
+                    if rm_code and sheets > 0:
+                        clean_db.update_rm_sheets(rm_code, -sheets)
+                        mo["stock_deducted"] = True
+                except Exception as e:
+                    print(f"[Laser MO] RM deduction warning: {e}")
+
+        mo.setdefault("audit_trail", []).append({
+            "action": "APPROVED",
+            "actor_role": role,
+            "actor_name": ROLES.get(role, {}).get("name", role),
+            "timestamp": now_iso,
+            "stage": current_stage,
+            "remarks": remarks
+        })
+        mo["current_stage"] = next_stage
+        mo["status"] = next_status
+        mo["updated_at"] = now_iso
+        self._save_laser_mo_record(mo)
+
+        if next_stage == "ERP":
+            self.notification_engine.create_notification(
+                target_role="erp",
+                notif_type="MO_ROUTED",
+                mo_number=mo["mo_number"],
+                title=f"Laser MO {mo['mo_number']} Routed to ERP",
+                message=f"Laser MO {mo['mo_number']} cleared by Purchase. Pending final release into ERP.",
+                sender_role=role,
+                sender_name=ROLES.get(role, {}).get("name", role),
+                priority="normal",
+                extra_data={"stage": "ERP", "is_laser": True},
+                company_id=mo.get("company_id")
+            )
+        elif next_stage == "COMPLETED":
+            erp_tag = f" (ERP MO: {mo.get('erp_mo_number')})" if mo.get("erp_mo_number") else ""
+            self.notification_engine.create_notification(
+                target_role="laser",
+                notif_type="MO_APPROVED",
+                mo_number=mo["mo_number"],
+                title=f"🎉 Laser MO {mo['mo_number']} Released to ERP",
+                message=f"Laser MO {mo['mo_number']} ({mo.get('part_no','')}) has been released to ERP{erp_tag}.",
+                sender_role=role,
+                sender_name=ROLES.get(role, {}).get("name", "ERP Team"),
+                priority="success",
+                extra_data={"stage": "COMPLETED", "is_laser": True},
+                company_id=mo.get("company_id")
+            )
+        return mo, None
+
+    def reject_laser_mo(self, mo_number, role, reason):
+        mo = self.get_laser_mo(mo_number)
+        if not mo:
+            return None, "Laser MO not found."
+        current_stage = mo.get("current_stage")
+        allowed = ROLES.get(role, {}).get("can_approve_stages", [])
+        if current_stage not in allowed:
+            return None, f"Unauthorized: Role '{role}' cannot reject stage '{current_stage}'."
+        if not reason or not str(reason).strip():
+            return None, "Rejection reason is required."
+
+        now_iso = datetime.utcnow().isoformat() + "Z"
+        role_label = ROLES.get(role, {}).get("name", role.upper())
+        mo.setdefault("audit_trail", []).append({
+            "action": "REJECTED",
+            "actor_role": role,
+            "actor_name": role_label,
+            "timestamp": now_iso,
+            "stage": current_stage,
+            "remarks": f"REJECTED: {reason.strip()}"
+        })
+        mo["status"] = "REJECTED"
+        mo["rejection_reason"] = reason.strip()
+        mo["rejected_by"] = role_label
+        mo["updated_at"] = now_iso
+        self._save_laser_mo_record(mo)
+
+        self.notification_engine.create_notification(
+            target_role="laser",
+            notif_type="MO_REJECTED",
+            mo_number=mo["mo_number"],
+            title=f"⚠️ Laser MO {mo['mo_number']} REJECTED by {role_label}",
+            message=f"Laser MO {mo['mo_number']} rejected. Reason: '{reason.strip()}'.",
+            sender_role=role,
+            sender_name=role_label,
+            priority="urgent",
+            extra_data={"stage": current_stage, "is_laser": True},
+            company_id=mo.get("company_id")
+        )
+        return mo, None
+
+    def resubmit_laser_mo(self, mo_number, form_data, role="laser"):
+        if role != "laser":
+            return None, "Only Laser Team can resubmit a rejected Laser MO."
+        mo = self.get_laser_mo(mo_number)
+        if not mo:
+            return None, "Laser MO not found."
+        if mo.get("status") != "REJECTED":
+            return None, "Only rejected Laser MOs can be resubmitted."
+
+        if "sheets_required" in form_data and form_data["sheets_required"]:
+            mo["sheets_required"] = max(1, int(float(form_data["sheets_required"])))
+        if "notes" in form_data:
+            mo["notes"] = form_data["notes"]
+        if "parts" in form_data and isinstance(form_data["parts"], list) and form_data["parts"]:
+            mo["parts"] = form_data["parts"]
+            mo["target_qty"] = sum(int(float(p.get("total_qty") or (float(p.get("qty_per_sheet") or 1) * mo["sheets_required"]))) for p in mo["parts"])
+        if "yield_pct" in form_data:
+            mo["yield_pct"] = round(float(form_data["yield_pct"] or 0), 2)
+
+        cs = mo.get("constraints_status") or {}
+        routing = self.evaluate_laser_workflow_path(bool(cs.get("all_satisfied", True)), company_id=mo.get("company_id"))
+        now_iso = datetime.utcnow().isoformat() + "Z"
+        mo.setdefault("audit_trail", []).append({
+            "action": "RESUBMITTED",
+            "actor_role": "laser",
+            "actor_name": ROLES.get("laser", {}).get("name", "Laser Team"),
+            "timestamp": now_iso,
+            "stage": routing["first_stage"],
+            "remarks": form_data.get("revision_remarks") or "Revised and resubmitted by Laser Team"
+        })
+        mo["workflow_path"] = routing["path"]
+        mo["current_stage"] = routing["first_stage"]
+        mo["status"] = routing["status"]
+        mo["updated_at"] = now_iso
+        self._save_laser_mo_record(mo)
+
+        self.notification_engine.create_notification(
+            target_role=routing["first_stage"].lower(),
+            notif_type="MO_RESUBMITTED",
+            mo_number=mo["mo_number"],
+            title=f"🔄 Laser MO {mo['mo_number']} Resubmitted",
+            message=f"Laser MO {mo['mo_number']} revised and resubmitted by Laser Team.",
+            sender_role="laser",
+            sender_name="Laser Team",
+            priority="normal",
+            extra_data={"stage": routing["first_stage"], "is_laser": True},
+            company_id=mo.get("company_id")
+        )
+        return mo, None
+
+    def cancel_laser_mo(self, mo_number, role, reason=""):
+        if role not in ("laser", "erp"):
+            return None, "Unauthorized: Only Laser or ERP teams can cancel Laser MOs."
+        mo = self.get_laser_mo(mo_number)
+        if not mo:
+            return None, "Laser MO not found."
+        if str(mo.get("status") or "").upper() in ("RELEASED_TO_ERP", "CANCELLED"):
+            return None, f"Cannot cancel Laser MO in status '{mo.get('status')}'."
+
+        now_iso = datetime.utcnow().isoformat() + "Z"
+        role_label = ROLES.get(role, {}).get("name", role.upper())
+        mo.setdefault("audit_trail", []).append({
+            "action": "CANCELLED",
+            "actor_role": role,
+            "actor_name": role_label,
+            "timestamp": now_iso,
+            "stage": "CANCELLED",
+            "remarks": reason.strip() or f"Cancelled by {role_label}"
+        })
+        mo["status"] = "CANCELLED"
+        mo["current_stage"] = "CANCELLED"
+        mo["updated_at"] = now_iso
+        self._save_laser_mo_record(mo)
+        return mo, None
+
 

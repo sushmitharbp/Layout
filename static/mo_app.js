@@ -23,6 +23,15 @@ const ROLE_CONFIGS = {
         pillClass: "shearing",
         showCreateBtn: true
     },
+    laser: {
+        name: "Laser (Production)",
+        title: "Laser Cutting Workspace",
+        desc: "Add parts by RM sheet & nesting layout, then create Laser MOs (Purchase & ERP only, no OptiCutter).",
+        icon: "fa-bolt",
+        stage: null,
+        pillClass: "laser",
+        showCreateBtn: false
+    },
     krysalis: {
         name: "Consultants (Krysalis)",
         title: "Consultants (Krysalis) Layout Review",
@@ -125,6 +134,18 @@ function updateRoleUI() {
 
     // End Bit MO creation controls: strictly reserved for Shearing Production team
     const isShearing = (currentRole === "shearing");
+    const isLaser = (currentRole === "laser");
+
+    // Isolate Shearing vs Laser navigation tabs:
+    // - Laser team sees Laser MO (no MO Workflow / End Bits)
+    // - Shearing & Krysalis see MO Workflow (no Laser MO)
+    // - Purchase & ERP see both
+    const navWorkflow = document.getElementById("navTabWorkflow");
+    const navEndbits = document.getElementById("navTabEndbits");
+    const navLaser = document.getElementById("navTabLaser");
+    if (navWorkflow) navWorkflow.style.display = isLaser ? "none" : "";
+    if (navEndbits) navEndbits.style.display = isLaser ? "none" : "";
+    if (navLaser) navLaser.style.display = "none";
 
     const sideNavEb = document.getElementById("sideNavCreateEndbitMo");
     if (sideNavEb) sideNavEb.style.display = isShearing ? "flex" : "none";
@@ -2971,9 +2992,8 @@ function onFileSelected(input) {
 
 function recalculateWorkflowRoute(failedConstraintsList = null) {
     const isStd = document.querySelector('input[name="is_standard_layout"]:checked')?.value === "true";
-    const yieldRaw = document.getElementById("yieldPctInput")?.value || "";
-    const yieldVal = parseFloat(String(yieldRaw).replace(/[^\d.]/g, ""));
-    const highYieldBypass = (!isNaN(yieldVal) && yieldVal > 96);
+    const activeCid = String(document.getElementById("modalUnitSelect")?.value || window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL").trim().toUpperCase();
+    const isPei2 = (activeCid === "PEI2" || activeCid === "PEPI2");
 
     const stockEl = document.getElementById("constraintStock");
     const mrpEl = document.getElementById("constraintMrp");
@@ -2990,19 +3010,16 @@ function recalculateWorkflowRoute(failedConstraintsList = null) {
 
     if (!banner || !title || !desc) return;
 
-    if (!isStd && !highYieldBypass) {
+    if (!isStd) {
         banner.className = "workflow-route-preview krysalis";
-        if (!constraintsMet) {
-            title.innerHTML = `<i class="fa-solid fa-compass-drafting"></i> Route: Shearing ➔ Krysalis Review ➔ Purchase ➔ ERP`;
-            const failNames = (failedConstraintsList && failedConstraintsList.length > 0)
-                ? failedConstraintsList.join(", ")
-                : [!stockOk && "RM Stock Shortfall", !mrpOk && "No MRP Target (N/A)", !remOk && "Plan Exceeds Remaining Demand"].filter(Boolean).join(", ");
-            desc.textContent = `Non-standard layout (Yield ≤ 96%) & constraint failed (${failNames || "Purchase Clearance Required"}). Routes to Krysalis, then Purchase, then ERP.`;
-        } else {
+        if (isPei2) {
             title.innerHTML = `<i class="fa-solid fa-compass-drafting"></i> Route: Shearing ➔ Krysalis Review ➔ ERP`;
-            desc.textContent = "Non-standard layout (Yield ≤ 96%) with all constraints satisfied. Routes to Krysalis review and then directly to ERP (skips Purchase).";
+            desc.textContent = "Non-standard layout for PEI2 routes to Krysalis review, then directly to ERP approval (no Purchase stage).";
+        } else {
+            title.innerHTML = `<i class="fa-solid fa-compass-drafting"></i> Route: Shearing ➔ Krysalis Review ➔ Purchase ➔ ERP`;
+            desc.textContent = "Non-standard layout routes to Krysalis review, then Purchase clearance, then final ERP release.";
         }
-    } else if (!constraintsMet) {
+    } else if (!constraintsMet && !isPei2) {
         banner.className = "workflow-route-preview warning";
         title.innerHTML = `<i class="fa-solid fa-cart-shopping"></i> Route: Shearing ➔ Purchase Approval ➔ ERP`;
         const failNames = (failedConstraintsList && failedConstraintsList.length > 0)
@@ -3012,8 +3029,8 @@ function recalculateWorkflowRoute(failedConstraintsList = null) {
     } else {
         banner.className = "workflow-route-preview";
         title.innerHTML = `<i class="fa-solid fa-bolt"></i> Route: Fast-Track Directly to ERP Release`;
-        desc.textContent = (!isStd && highYieldBypass)
-            ? `High-yield layout (${yieldVal.toFixed(1)}% > 96%) with all constraints satisfied. Order skips Krysalis & Purchase and routes directly to ERP release!`
+        desc.textContent = isPei2
+            ? "PEI2 Standard layout routed directly to ERP approval (no Purchase stage)."
             : "All 3 constraints (RM Stock, MRP Target, Remaining Demand) satisfied. Order skips Krysalis & Purchase and routes directly to ERP release!";
     }
 }
@@ -3255,6 +3272,14 @@ async function submitCreateMo(e) {
     e.preventDefault();
     const form = document.getElementById("createMoForm");
     const formData = new FormData(form);
+    if (Array.isArray(resubmitPartsList) && resubmitPartsList.length > 0) {
+        if (resubmitPartsList.length === 1) {
+            const q = Math.max(1, parseInt(document.getElementById("resubmitTargetQty")?.value || "1", 10));
+            resubmitPartsList[0].target_qty = q;
+            resubmitPartsList[0].qty = q;
+        }
+        formData.set("parts", JSON.stringify(resubmitPartsList));
+    }
 
     const activeUnit = document.getElementById("modalUnitSelect")?.value || window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
     const cid = (activeUnit && activeUnit !== "ALL") ? activeUnit : (window.AUTH_COMPANY_ID || "PEPIPL");
@@ -5223,11 +5248,15 @@ let dbSearchDebounceTimer = null;
 let currentTableData = null;
 
 function setActiveNavTab(tabId) {
-    const tabs = ["navTabWorkflow", "navTabEndbits", "navTabDbTables", "navTabReorderLevel", "navTabSummary"];
+    const tabs = ["navTabWorkflow", "navTabEndbits", "navTabDbTables", "navTabReorderLevel", "navTabFgReorderLevel", "navTabSummary", "navTabLaser"];
     tabs.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.classList.toggle("active", id === tabId);
     });
+    if (tabId !== "navTabLaser") {
+        const lv = document.getElementById("laserMoView");
+        if (lv) lv.style.display = "none";
+    }
 }
 
 function toggleDbTablesPanel() {
@@ -5329,6 +5358,10 @@ async function refreshDbTables() {
 }
 
 function showMoWorkflowView() {
+    if (currentRole === "laser") {
+        showLaserMoView();
+        return;
+    }
     currentDbTable = null;
     const panel = document.getElementById("dbTablesPanel");
     if (panel) panel.style.display = "none";
@@ -6997,6 +7030,14 @@ async function submitAddManualEndbit(e) {
     if (!form) return;
 
     const formData = new FormData(form);
+    if (Array.isArray(resubmitPartsList) && resubmitPartsList.length > 0) {
+        if (resubmitPartsList.length === 1) {
+            const q = Math.max(1, parseInt(document.getElementById("resubmitTargetQty")?.value || "1", 10));
+            resubmitPartsList[0].target_qty = q;
+            resubmitPartsList[0].qty = q;
+        }
+        formData.set("parts", JSON.stringify(resubmitPartsList));
+    }
     const data = Object.fromEntries(formData.entries());
 
     const submitBtn = document.getElementById("submitAddManualEbBtn");
@@ -7243,6 +7284,14 @@ async function submitAddRmForm(e) {
     if (!form) return;
 
     const formData = new FormData(form);
+    if (Array.isArray(resubmitPartsList) && resubmitPartsList.length > 0) {
+        if (resubmitPartsList.length === 1) {
+            const q = Math.max(1, parseInt(document.getElementById("resubmitTargetQty")?.value || "1", 10));
+            resubmitPartsList[0].target_qty = q;
+            resubmitPartsList[0].qty = q;
+        }
+        formData.set("parts", JSON.stringify(resubmitPartsList));
+    }
     const data = Object.fromEntries(formData.entries());
 
     const submitBtn = document.getElementById("submitAddRmBtn");
@@ -7424,6 +7473,14 @@ async function submitAddPartForm(e) {
     if (!form) return;
 
     const formData = new FormData(form);
+    if (Array.isArray(resubmitPartsList) && resubmitPartsList.length > 0) {
+        if (resubmitPartsList.length === 1) {
+            const q = Math.max(1, parseInt(document.getElementById("resubmitTargetQty")?.value || "1", 10));
+            resubmitPartsList[0].target_qty = q;
+            resubmitPartsList[0].qty = q;
+        }
+        formData.set("parts", JSON.stringify(resubmitPartsList));
+    }
     const data = Object.fromEntries(formData.entries());
 
     const submitBtn = document.getElementById("submitAddPartBtn");
@@ -7930,6 +7987,14 @@ async function submitAddMrpForm(e) {
     if (!form) return;
 
     const formData = new FormData(form);
+    if (Array.isArray(resubmitPartsList) && resubmitPartsList.length > 0) {
+        if (resubmitPartsList.length === 1) {
+            const q = Math.max(1, parseInt(document.getElementById("resubmitTargetQty")?.value || "1", 10));
+            resubmitPartsList[0].target_qty = q;
+            resubmitPartsList[0].qty = q;
+        }
+        formData.set("parts", JSON.stringify(resubmitPartsList));
+    }
     const data = Object.fromEntries(formData.entries());
 
     const submitBtn = document.getElementById("submitAddMrpBtn");
@@ -8904,6 +8969,14 @@ async function submitCreateEndbitMo(e) {
 
     const form = document.getElementById("createEndbitMoForm");
     const formData = new FormData(form);
+    if (Array.isArray(resubmitPartsList) && resubmitPartsList.length > 0) {
+        if (resubmitPartsList.length === 1) {
+            const q = Math.max(1, parseInt(document.getElementById("resubmitTargetQty")?.value || "1", 10));
+            resubmitPartsList[0].target_qty = q;
+            resubmitPartsList[0].qty = q;
+        }
+        formData.set("parts", JSON.stringify(resubmitPartsList));
+    }
 
     // Include layout document from file input or auto-attached OptiCutter file
     const ebFile = formData.get("layout_doc");
@@ -10442,62 +10515,6 @@ async function openCutOptimizerForModal() {
     // Support multi-part layouts from standard layout record as well (preserved strictly for PEPIPL standard layout from layout_records)
     const activeOptComp = (window.AUTH_BRANCH_CODE || window.AUTH_COMPANY_ID || document.getElementById("modalUnitSelect")?.value || "PEPIPL").toUpperCase();
     const isPepiplOpt = (activeOptComp === "PEPIPL" || activeOptComp === "ALL");
-    const isStd = document.querySelector('input[name="is_standard_layout"]:checked')?.value === "true";
-    if (isPepiplOpt && isStd && nonStdPartsList.length <= 1 && layoutRec) {
-        const lrParts = [];
-        [layoutRec.part1, layoutRec.part2, layoutRec.part3, layoutRec.part4].forEach((child, cIdx) => {
-            if (child && child.part_no) {
-                let cL = 0, cW = 0;
-                if (child.blank_size?.length && child.blank_size?.width) {
-                    cL = parseFloat(child.blank_size.length);
-                    cW = parseFloat(child.blank_size.width);
-                } else if (child.cut_blank) {
-                    const d = parseDimString(child.cut_blank, thickVal);
-                    cL = d.l; cW = d.w;
-                }
-                const bq = parseFloat(child.blank_qty) || 1;
-                const sq = parseFloat(child.strip_qty) || 1;
-                const cQty = Math.max(1, Math.round(bq * sq));
-                if (cL > 0 && cW > 0) {
-                    lrParts.push({
-                        row_id: cIdx + 1,
-                        part_no: child.part_no,
-                        length: Math.max(cL, cW),
-                        width: Math.min(cL, cW),
-                        qty: cQty
-                    });
-                }
-            }
-        });
-        if (lrParts.length > 1) {
-            nonStdPartsList.length = 0;
-            nonStdPartsList.push(...lrParts);
-        }
-    }
-
-    if (nonStdPartsList.length > 0) {
-        currentCutOptPartsList = nonStdPartsList;
-    } else {
-        const sMax = Math.max(sLen, sWid);
-        const sMin = Math.min(sLen, sWid);
-        const bMax = Math.max(bLen, bWid);
-        const bMin = Math.min(bLen, bWid);
-        const geomMax = (sMax > 0 && sMin > 0 && bMax > 0 && bMin > 0)
-            ? Math.max(1, Math.floor(sMax / bMax) * Math.floor(sMin / bMin), Math.floor(sMax / bMin) * Math.floor(sMin / bMax))
-            : 1;
-        const modalQty = parseInt(document.getElementById("targetQtyManual")?.value || document.getElementById("targetQty")?.value || 0, 10);
-        const initQty = (modalQty > 1) ? modalQty : geomMax;
-        currentCutOptPartsList = [{
-            row_id: 0,
-            part_no: partNo,
-            length: bMax,
-            width: bMin,
-            qty: initQty,
-            is_base: true
-        }];
-    }
-
-    const multiSec = document.getElementById("optMultiPartsSection");
     const multiCountEl = document.getElementById("optMultiPartsCount");
 
     // Show modal immediately so user sees responsive feedback
@@ -11367,6 +11384,9 @@ function hasMoAnyApproval(mo) {
     const st = String(mo.status || "").toUpperCase();
     const sg = String(mo.current_stage || "").toUpperCase();
     if (st === "RELEASED_TO_ERP" || st === "RELEASED" || st === "COMPLETED" || sg === "COMPLETED") return true;
+    const wp = String(mo.workflow_path || "").toUpperCase();
+    if (wp.startsWith("KRYSALIS_") && (sg === "PURCHASE" || sg === "ERP") && st !== "REJECTED") return true;
+    if (wp === "PURCHASE_ERP" && sg === "ERP" && st !== "REJECTED") return true;
     const trail = Array.isArray(mo.audit_trail) ? mo.audit_trail : [];
     let approvedAfterReset = false;
     for (const entry of trail) {
@@ -11402,17 +11422,84 @@ function openEditMoModal(moNumber) {
     return openEditResubmitModal(moNumber, "edit");
 }
 
-function openEditResubmitModal(moNumber, mode = "resubmit") {
+let resubmitPartsList = [];
+
+function renderResubmitMultiParts() {
+    const box = document.getElementById("resubmitMultiPartsBox");
+    const tbody = document.getElementById("resubmitMultiPartsBody");
+    const tgtInp = document.getElementById("resubmitTargetQty");
+    if (!box || !tbody) return;
+
+    if (!Array.isArray(resubmitPartsList) || resubmitPartsList.length <= 1) {
+        box.style.display = "none";
+        tbody.innerHTML = "";
+        if (tgtInp) tgtInp.readOnly = false;
+        return;
+    }
+
+    box.style.display = "block";
+    if (tgtInp) tgtInp.readOnly = true;
+
+    tbody.innerHTML = resubmitPartsList.map((p, idx) => {
+        const isBase = (p.is_base !== false && (p.is_base || idx === 0));
+        const pNo = p.part_no || p.child_part_no || "";
+        const qPerSh = p.qty_per_sheet || p.offtake || p.blank_qty || 1;
+        const tQty = p.target_qty || p.qty || 1;
+        return `
+            <tr>
+                <td><span style="font-size:0.7rem; font-weight:700; padding:2px 6px; border-radius:4px; background:${isBase ? '#e0f2fe' : '#f1f5f9'}; color:${isBase ? '#0369a1' : '#475569'};">${isBase ? 'Base' : `Part ${idx + 1}`}</span></td>
+                <td><input type="text" value="${escapeHtml(pNo)}" oninput="updateResubmitPartField(${idx}, 'part_no', this.value)" style="height:32px; width:100%; font-weight:600; border:1px solid #cbd5e1; border-radius:4px; padding:0 8px;"></td>
+                <td><input type="number" min="1" step="1" value="${qPerSh}" oninput="updateResubmitPartField(${idx}, 'qty_per_sheet', this.value)" style="height:32px; width:100%; text-align:center; border:1px solid #cbd5e1; border-radius:4px;"></td>
+                <td><input type="number" min="1" step="1" value="${tQty}" oninput="updateResubmitPartField(${idx}, 'target_qty', this.value)" style="height:32px; width:100%; text-align:center; font-weight:700; border:1px solid #cbd5e1; border-radius:4px;"></td>
+            </tr>
+        `;
+    }).join("");
+
+    const sumQty = resubmitPartsList.reduce((acc, p) => acc + (parseInt(p.target_qty || p.qty || 0, 10) || 0), 0);
+    if (tgtInp && sumQty > 0) tgtInp.value = sumQty;
+}
+
+function updateResubmitPartField(idx, field, val) {
+    if (!resubmitPartsList[idx]) return;
+    if (field === "part_no") {
+        resubmitPartsList[idx].part_no = String(val || "").trim();
+        if (idx === 0) {
+            const pInp = document.getElementById("resubmitPartNo");
+            if (pInp) pInp.value = resubmitPartsList[idx].part_no;
+        }
+    } else if (field === "qty_per_sheet") {
+        resubmitPartsList[idx].qty_per_sheet = Math.max(1, parseInt(val || "1", 10));
+    } else if (field === "target_qty") {
+        const q = Math.max(1, parseInt(val || "1", 10));
+        resubmitPartsList[idx].target_qty = q;
+        resubmitPartsList[idx].qty = q;
+        const sumQty = resubmitPartsList.reduce((acc, p) => acc + (parseInt(p.target_qty || p.qty || 0, 10) || 0), 0);
+        const tgtInp = document.getElementById("resubmitTargetQty");
+        if (tgtInp && sumQty > 0) tgtInp.value = sumQty;
+    }
+}
+
+async function openEditResubmitModal(moNumber, mode = "resubmit") {
     if (currentRole !== "shearing") {
         alert("Access Restricted: Only the Shearing Production team can edit Material Orders.");
         return;
     }
 
-    const mo = allOrders.find(o => o.mo_number === moNumber) || activeReviewMo;
+    let mo = (activeReviewMo && activeReviewMo.mo_number === moNumber)
+        ? activeReviewMo
+        : allOrders.find(o => o.mo_number === moNumber);
     if (!mo) {
         alert("Order details not found.");
         return;
     }
+
+    // Fetch full MO details if audit_trail or parts array may be incomplete from list cache
+    try {
+        const fullRes = await fetch(`/api/mo/${encodeURIComponent(moNumber)}`);
+        if (fullRes.ok) {
+            mo = await fullRes.json();
+        }
+    } catch (e) {}
 
     const isEditMode = mode === "edit";
     if (isEditMode && !canShearingEditMo(mo)) {
@@ -11471,6 +11558,15 @@ function openEditResubmitModal(moNumber, mode = "resubmit") {
     document.getElementById("resubmitLayoutName").value = mo.layout_name || "";
     document.getElementById("resubmitRevisionNotes").value = "";
 
+    let rawParts = mo.parts || mo.parts_produced || [];
+    if (typeof rawParts === "string") {
+        try { rawParts = JSON.parse(rawParts); } catch (e) { rawParts = []; }
+    }
+    resubmitPartsList = Array.isArray(rawParts) ? rawParts.map((p, idx) => (
+        typeof p === "object" ? { ...p } : { part_no: String(p), target_qty: mo.target_qty || 1, qty: mo.target_qty || 1, is_base: idx === 0 }
+    )) : [];
+    renderResubmitMultiParts();
+
     const docNote = document.getElementById("resubmitExistingDocNote");
     if (docNote) {
         if (mo.layout_doc_filename) {
@@ -11514,6 +11610,14 @@ async function submitResubmitMo(e) {
     }
 
     const formData = new FormData(form);
+    if (Array.isArray(resubmitPartsList) && resubmitPartsList.length > 0) {
+        if (resubmitPartsList.length === 1) {
+            const q = Math.max(1, parseInt(document.getElementById("resubmitTargetQty")?.value || "1", 10));
+            resubmitPartsList[0].target_qty = q;
+            resubmitPartsList[0].qty = q;
+        }
+        formData.set("parts", JSON.stringify(resubmitPartsList));
+    }
 
     try {
         const res = await fetch(endpoint, {
@@ -11598,6 +11702,7 @@ async function cancelMoOrder(moNumber) {
 // Window bindings for edit/resubmit & cancel
 window.openEditMoModal = openEditMoModal;
 window.openEditResubmitModal = openEditResubmitModal;
+window.updateResubmitPartField = updateResubmitPartField;
 window.closeEditResubmitModal = closeEditResubmitModal;
 window.submitResubmitMo = submitResubmitMo;
 window.cancelMoOrder = cancelMoOrder;
@@ -11872,7 +11977,11 @@ async function onNotificationClick(notifId, moNumber) {
 
     // Open target MO modal for review / clearance
     if (moNumber) {
-        openReviewModal(moNumber);
+        if (String(moNumber).toUpperCase().startsWith("LMO-")) {
+            openLaserReviewModal(moNumber);
+        } else {
+            openReviewModal(moNumber);
+        }
     }
 }
 
@@ -13410,6 +13519,7 @@ async function loadSummaryData() {
     const tbody = document.getElementById("summaryTableBody");
     const q = (document.getElementById("summarySearchInput")?.value || "").trim();
     const status = document.getElementById("summaryStatusFilter")?.value || "";
+    const layoutType = document.getElementById("summaryLayoutFilter")?.value || "ALL";
     const dateFrom = (document.getElementById("summaryDateFrom")?.value || "").trim();
     const dateTo = (document.getElementById("summaryDateTo")?.value || "").trim();
     const cid = window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
@@ -13418,6 +13528,7 @@ async function loadSummaryData() {
         company_id: cid,
         q: q,
         status: status,
+        layout_type: layoutType,
         date_from: dateFrom,
         date_to: dateTo
     });
@@ -14495,5 +14606,1102 @@ window.filterFgRygByStatus = filterFgRygByStatus;
 window.handleFgRygSearch = handleFgRygSearch;
 window.exportFgRygCsv = exportFgRygCsv;
 window.exportFgRygPdf = exportFgRygPdf;
+
+// =========================================================================
+// LASER MO WORKSPACE (SEPARATE FROM SHEARING, NO OPTICUTER, NO KRYSALIS)
+// =========================================================================
+
+let allLaserMos = [];
+let allLaserLayouts = [];
+let currentLaserFilter = "all";
+let laserAddedParts = [];
+let laserRmList = [];
+let laserSelectedPartSpec = null;
+let laserLayoutDocUrl = "";
+let laserLayoutDocFilename = "";
+let laserPartSearchTimer = null;
+let activeSelectedLaserLayout = null;
+let editingLaserLayoutId = null;
+let laserLayoutPartIntelMap = {};
+
+function switchLaserSubPage(page) {
+    const mosEl = document.getElementById("laserSubPageMos");
+    const layEl = document.getElementById("laserSubPageLayouts");
+    const btnMos = document.getElementById("laserTabBtnMos");
+    const btnLay = document.getElementById("laserTabBtnLayouts");
+    const isLay = (page === "layouts");
+    if (mosEl) mosEl.style.display = isLay ? "none" : "flex";
+    if (layEl) layEl.style.display = isLay ? "flex" : "none";
+    if (btnMos) btnMos.classList.toggle("active", !isLay);
+    if (btnLay) btnLay.classList.toggle("active", isLay);
+    if (isLay) loadLaserLayouts();
+}
+
+function showLaserMoView() {
+    currentDbTable = null;
+    const panel = document.getElementById("dbTablesPanel");
+    if (panel) panel.style.display = "none";
+
+    ["moWorkflowView", "dbExplorerView", "dbTableView", "endbitsStoreView", "createEndbitMoView", "reorderLevelView", "fgReorderLevelView", "summaryView"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = "none";
+    });
+    const lv = document.getElementById("laserMoView");
+    if (lv) lv.style.display = "flex";
+
+    setActiveNavTab("navTabLaser");
+
+    const canCreate = (currentRole === "laser" || currentRole === "erp");
+    ["laserCreateMoBtn", "laserNewLayoutBtn", "laserSubPageNewLayoutBtn"].forEach(id => {
+        const btn = document.getElementById(id);
+        if (btn) btn.style.display = canCreate ? "inline-flex" : "none";
+    });
+
+    loadLaserStats();
+    loadLaserMos();
+    loadLaserLayouts();
+}
+
+async function loadLaserLayouts() {
+    try {
+        const cid = window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
+        const res = await fetch(`/api/laser/layouts?company_id=${encodeURIComponent(cid)}`);
+        allLaserLayouts = res.ok ? await res.json() : [];
+        const badge = document.getElementById("laserLayoutsCountBadge");
+        if (badge) badge.textContent = allLaserLayouts.length;
+        renderLaserLayouts();
+    } catch (e) {
+        console.error("Failed to load Laser layouts:", e);
+    }
+}
+
+function renderLaserLayouts() {
+    const tbody = document.getElementById("laserLayoutsTableBody");
+    if (!tbody) return;
+    const q = (document.getElementById("laserLayoutSearchInput")?.value || "").trim().toLowerCase();
+    let rows = [...allLaserLayouts];
+    if (q) {
+        rows = rows.filter(l =>
+            (l.layout_name || "").toLowerCase().includes(q) ||
+            (l.rm_erp || "").toLowerCase().includes(q) ||
+            (l.parts || []).some(p => (p.part_no || "").toLowerCase().includes(q))
+        );
+    }
+    if (rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="loading-cell">No saved Laser Layouts yet. Click <strong>+ New Laser Layout</strong> to create one.</td></tr>`;
+        return;
+    }
+    const canEdit = (currentRole === "laser" || currentRole === "erp");
+    tbody.innerHTML = rows.map(l => {
+        const partsSummary = (l.parts || []).map(p => `${escapeHtml(p.part_no)} (${p.qty_per_sheet || 1}/sh)`).join(", ");
+        return `
+            <tr>
+                <td><strong>${escapeHtml(l.layout_name)}</strong></td>
+                <td><strong>${escapeHtml(l.rm_erp)}</strong><br><small class="text-muted">${escapeHtml(l.grade || "")}</small></td>
+                <td>${l.is_standard_layout !== false ? `<span class="layout-type-badge standard">Standard</span>` : `<span class="layout-type-badge non-standard">Non-Standard</span>`}</td>
+                <td style="max-width:320px;">${partsSummary}</td>
+                <td><strong style="color:#059669;">${Number(l.est_yield_pct || 0).toFixed(1)}%</strong></td>
+                <td style="text-align:right; white-space:nowrap;">
+                    ${canEdit ? `<button class="btn btn-primary btn-sm" onclick="openCreateLaserMoModal('${escapeHtml(l.id)}')" style="background:#ea580c; border-color:#c2410c; margin-right:6px;"><i class="fa-solid fa-bolt"></i> Create MO</button>` : ""}
+                    ${canEdit ? `<button class="btn btn-secondary btn-sm" onclick="openEditLaserLayoutModal('${escapeHtml(l.id)}')" style="margin-right:6px;"><i class="fa-solid fa-pen-to-square"></i> Edit</button>` : ""}
+                    ${canEdit ? `<button class="btn btn-danger btn-sm" onclick="deleteLaserLayout('${escapeHtml(l.id)}')"><i class="fa-solid fa-trash"></i></button>` : ""}
+                </td>
+            </tr>
+        `;
+    }).join("");
+}
+
+async function deleteLaserLayout(layoutId) {
+    if (!confirm("Delete this saved Laser Layout?")) return;
+    const res = await fetch(`/api/laser/layouts/${encodeURIComponent(layoutId)}/delete`, { method: "POST" });
+    if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        return alert(d.error || "Failed to delete layout");
+    }
+    await loadLaserLayouts();
+}
+
+async function loadLaserStats() {
+    try {
+        const cid = window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
+        const res = await fetch(`/api/laser/stats?company_id=${encodeURIComponent(cid)}`);
+        if (!res.ok) return;
+        const s = await res.json();
+        const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v || 0; };
+        setTxt("laserStatTotal", s.total_mos);
+        setTxt("laserStatPurchase", s.pending_purchase);
+        setTxt("laserStatErp", s.pending_erp);
+        setTxt("laserStatReleased", s.released_to_erp);
+        setTxt("sideNavLaserCount", s.total_mos);
+    } catch (e) {
+        console.error("Failed to load Laser MO stats:", e);
+    }
+}
+
+async function loadLaserMos() {
+    const tbody = document.getElementById("laserMoTableBody");
+    try {
+        const cid = window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
+        const res = await fetch(`/api/laser/list?company_id=${encodeURIComponent(cid)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        allLaserMos = await res.json();
+        updateLaserActionCount();
+        renderLaserMos();
+    } catch (e) {
+        console.error("Failed to load Laser MOs:", e);
+        if (tbody) tbody.innerHTML = `<tr><td colspan="10" class="loading-cell text-danger">Failed to load Laser MOs.</td></tr>`;
+    }
+}
+
+function updateLaserActionCount() {
+    let cnt = 0;
+    if (currentRole === "laser") {
+        cnt = allLaserMos.filter(m => m.status === "REJECTED").length;
+    } else if (currentRole === "purchase") {
+        cnt = allLaserMos.filter(m => m.current_stage === "PURCHASE" && m.status !== "REJECTED" && m.status !== "CANCELLED").length;
+    } else if (currentRole === "erp") {
+        cnt = allLaserMos.filter(m => m.current_stage === "ERP" && m.status !== "REJECTED" && m.status !== "CANCELLED").length;
+    }
+    const el = document.getElementById("laserMyActionCount");
+    if (el) el.textContent = cnt;
+}
+
+function filterLaserMos(f, btnEl) {
+    currentLaserFilter = f || "all";
+    document.querySelectorAll("#laserFilterTabs .filter-tab").forEach(b => {
+        b.classList.toggle("active", b.dataset.filter === currentLaserFilter);
+    });
+    renderLaserMos();
+}
+
+function renderLaserMos() {
+    const tbody = document.getElementById("laserMoTableBody");
+    if (!tbody) return;
+    const q = (document.getElementById("laserSearchInput")?.value || "").trim().toLowerCase();
+
+    let rows = [...allLaserMos];
+    if (currentLaserFilter === "my_action") {
+        if (currentRole === "laser") rows = rows.filter(m => m.status === "REJECTED");
+        else if (currentRole === "purchase") rows = rows.filter(m => m.current_stage === "PURCHASE" && m.status !== "REJECTED" && m.status !== "CANCELLED");
+        else if (currentRole === "erp") rows = rows.filter(m => m.current_stage === "ERP" && m.status !== "REJECTED" && m.status !== "CANCELLED");
+        else rows = [];
+    } else if (currentLaserFilter === "pending_purchase") {
+        rows = rows.filter(m => m.current_stage === "PURCHASE" && m.status !== "REJECTED" && m.status !== "CANCELLED");
+    } else if (currentLaserFilter === "pending_erp") {
+        rows = rows.filter(m => m.current_stage === "ERP" && m.status !== "REJECTED" && m.status !== "CANCELLED");
+    } else if (currentLaserFilter === "pending") {
+        rows = rows.filter(m => String(m.status || "").startsWith("PENDING_"));
+    } else if (currentLaserFilter === "released") {
+        rows = rows.filter(m => m.status === "RELEASED_TO_ERP");
+    } else if (currentLaserFilter === "rejected") {
+        rows = rows.filter(m => m.status === "REJECTED");
+    } else if (currentLaserFilter === "cancelled") {
+        rows = rows.filter(m => m.status === "CANCELLED");
+    }
+
+    if (q) {
+        rows = rows.filter(m =>
+            (m.mo_number || "").toLowerCase().includes(q) ||
+            (m.erp_mo_number || "").toLowerCase().includes(q) ||
+            (m.rm_erp || "").toLowerCase().includes(q) ||
+            (m.layout_name || "").toLowerCase().includes(q) ||
+            (m.part_no || "").toLowerCase().includes(q)
+        );
+    }
+
+    if (rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="10" class="loading-cell">No Laser MOs found matching current filter.</td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = rows.map(mo => {
+        const erpHdr = mo.erp_mo_number ? `<div style="font-weight:800; color:#047857; font-size:0.86rem;">${escapeHtml(mo.erp_mo_number)}</div>` : "";
+        const routeHtml = mo.workflow_path === "PURCHASE_ERP"
+            ? `<span class="table-route-pill">Laser <i class="fa-solid fa-arrow-right"></i> Purchase <i class="fa-solid fa-arrow-right"></i> ERP</span>`
+            : `<span class="table-route-pill">Laser <i class="fa-solid fa-arrow-right"></i> ERP (Direct)</span>`;
+
+        let stClass = "pending", stLabel = mo.status || "PENDING";
+        if (mo.status === "RELEASED_TO_ERP") { stClass = "released"; stLabel = "Released to ERP"; }
+        else if (mo.status === "REJECTED") { stClass = "rejected"; stLabel = "Rejected"; }
+        else if (mo.status === "CANCELLED") { stClass = "rejected"; stLabel = "Cancelled"; }
+        else if (mo.status === "PENDING_PURCHASE") { stLabel = "Pending Purchase"; }
+        else if (mo.status === "PENDING_ERP") { stLabel = "Pending ERP"; }
+
+        const partsCount = Array.isArray(mo.parts) ? mo.parts.length : 1;
+        const canCancel = (currentRole === "laser" || currentRole === "erp") && !["RELEASED_TO_ERP", "CANCELLED"].includes(mo.status);
+
+        return `
+            <tr>
+                <td>
+                    ${erpHdr}
+                    <div class="mo-id-badge">${escapeHtml(mo.mo_number)}</div>
+                    <small class="text-muted">${escapeHtml(mo.date || "")}</small>
+                </td>
+                <td><strong>${escapeHtml(mo.rm_erp || "-")}</strong><br><small class="text-muted">${escapeHtml(mo.grade || "")}</small></td>
+                <td><strong>${escapeHtml(mo.layout_name || "-")}</strong><br><small class="text-muted">${mo.is_standard_layout !== false ? "Standard" : "Non-Standard"}</small></td>
+                <td><strong>${escapeHtml(mo.part_no || "-")}</strong><br><small class="text-muted">${mo.target_qty || 0} Nos (${partsCount} part${partsCount > 1 ? "s" : ""})</small></td>
+                <td><strong>${mo.sheets_required || 1}</strong> Sheets</td>
+                <td><span style="font-weight:700; color:#059669;">${Number(mo.yield_pct || 0).toFixed(1)}%</span></td>
+                <td>${routeHtml}</td>
+                <td><strong>${escapeHtml(mo.current_stage || "-")}</strong></td>
+                <td><span class="status-badge ${stClass}">${escapeHtml(stLabel)}</span></td>
+                <td style="text-align:right; white-space:nowrap;">
+                    ${canCancel ? `<button class="btn btn-danger btn-sm" onclick="cancelLaserMo('${escapeHtml(mo.mo_number)}')" style="margin-right:4px;">Cancel</button>` : ""}
+                    <button class="btn btn-secondary btn-sm" onclick="openLaserReviewModal('${escapeHtml(mo.mo_number)}')"><i class="fa-solid fa-eye"></i> View</button>
+                </td>
+            </tr>
+        `;
+    }).join("");
+}
+
+async function openCreateLaserLayoutModal() {
+    if (currentRole !== "laser" && currentRole !== "erp") {
+        alert("Access Restricted: Only Laser Team can create Laser Layouts.");
+        return;
+    }
+    editingLaserLayoutId = null;
+    laserAddedParts = [];
+    laserSelectedPartSpec = null;
+    laserLayoutDocUrl = "";
+    laserLayoutDocFilename = "";
+    document.getElementById("createLaserLayoutForm")?.reset();
+    const titleEl = document.getElementById("createLaserLayoutTitle");
+    if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-layer-group" style="color: #0284c7;"></i> Create Laser Layout (One-Time Setup)`;
+    const btn = document.getElementById("submitLaserLayoutBtn");
+    if (btn) btn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Save Laser Layout`;
+    const docStat = document.getElementById("laserLayoutDocStatus");
+    if (docStat) docStat.textContent = "";
+    const partHint = document.getElementById("laserSelectedPartHint");
+    if (partHint) partHint.textContent = "";
+    renderLaserAddedParts();
+
+    const modal = document.getElementById("createLaserLayoutModal");
+    if (modal) modal.style.display = "flex";
+    await loadLaserRmOptions();
+}
+
+async function openEditLaserLayoutModal(layoutId) {
+    if (currentRole !== "laser" && currentRole !== "erp") {
+        alert("Access Restricted: Only Laser Team can edit Laser Layouts.");
+        return;
+    }
+    const lay = allLaserLayouts.find(l => String(l.id) === String(layoutId));
+    if (!lay) return alert("Laser Layout not found.");
+
+    await openCreateLaserLayoutModal();
+    editingLaserLayoutId = lay.id;
+
+    const titleEl = document.getElementById("createLaserLayoutTitle");
+    if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-pen-to-square" style="color: #0284c7;"></i> Edit Laser Layout`;
+    const btn = document.getElementById("submitLaserLayoutBtn");
+    if (btn) btn.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Update Laser Layout`;
+
+    const rmSel = document.getElementById("laserRmSelect");
+    if (rmSel && lay.rm_erp) {
+        if (!Array.from(rmSel.options).some(o => o.value === lay.rm_erp)) {
+            const opt = document.createElement("option");
+            opt.value = lay.rm_erp;
+            opt.textContent = lay.rm_erp;
+            rmSel.appendChild(opt);
+        }
+        rmSel.value = lay.rm_erp;
+        onLaserRmChanged();
+    }
+    const nameInp = document.getElementById("laserLayoutName");
+    if (nameInp) nameInp.value = lay.layout_name || "";
+    const typeSel = document.getElementById("laserLayoutType");
+    if (typeSel) typeSel.value = (lay.is_standard_layout !== false) ? "true" : "false";
+    const docStat = document.getElementById("laserLayoutDocStatus");
+    if (docStat && lay.layout_doc_filename) docStat.textContent = `Current: ${lay.layout_doc_filename}`;
+
+    laserAddedParts = (lay.parts || []).map(p => ({ ...p }));
+    renderLaserAddedParts();
+}
+
+function closeCreateLaserLayoutModal() {
+    const modal = document.getElementById("createLaserLayoutModal");
+    if (modal) modal.style.display = "none";
+}
+
+async function submitLaserLayoutForm(e) {
+    e.preventDefault();
+    const rmCode = document.getElementById("laserRmSelect")?.value || "";
+    const layoutName = (document.getElementById("laserLayoutName")?.value || "").trim();
+    if (!rmCode || !layoutName) {
+        alert("Please select an RM Sheet and enter Layout Name.");
+        return;
+    }
+    if (laserAddedParts.length === 0) {
+        alert("Please add at least one part to this Laser Layout.");
+        return;
+    }
+    const rm = laserRmList.find(r => r.rm_code === rmCode) || {};
+    const cid = window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
+    const payload = {
+        company_id: cid,
+        branch_code: cid,
+        rm_erp: rmCode,
+        grade: rm.grade || laserAddedParts[0]?.grade || "",
+        thickness: rm.thickness || laserAddedParts[0]?.thickness || null,
+        length: rm.length || null,
+        width: rm.width || null,
+        rm_sheet_weight: Number(rm.weight_per_sheet || 0),
+        layout_name: layoutName,
+        is_standard_layout: document.getElementById("laserLayoutType")?.value !== "false",
+        layout_doc_url: laserLayoutDocUrl,
+        layout_doc_filename: laserLayoutDocFilename,
+        parts: laserAddedParts
+    };
+    const isEdit = Boolean(editingLaserLayoutId);
+    const btn = document.getElementById("submitLaserLayoutBtn");
+    if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Saving...`; }
+    try {
+        const url = isEdit
+            ? `/api/laser/layouts/${encodeURIComponent(editingLaserLayoutId)}/update`
+            : "/api/laser/layouts/create";
+        const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        });
+        const d = await res.json();
+        if (!res.ok) return alert(d.error || "Failed to save Laser Layout");
+        closeCreateLaserLayoutModal();
+        await loadLaserLayouts();
+        alert(isEdit
+            ? `✅ Laser Layout "${d.layout_name}" updated!`
+            : `✅ Laser Layout "${d.layout_name}" saved! You can now reuse it anytime to create Laser MOs.`);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = isEdit
+                ? `<i class="fa-solid fa-floppy-disk"></i> Update Laser Layout`
+                : `<i class="fa-solid fa-floppy-disk"></i> Save Laser Layout`;
+        }
+    }
+}
+
+async function openCreateLaserMoModal(preselectedLayoutId = null) {
+    if (currentRole !== "laser" && currentRole !== "erp") {
+        alert("Access Restricted: Only Laser Team can create Laser MOs.");
+        return;
+    }
+    activeSelectedLaserLayout = null;
+    document.getElementById("createLaserMoForm")?.reset();
+    const hint = document.getElementById("laserSelectedLayoutRmHint");
+    if (hint) hint.textContent = "";
+    const kpiSec = document.getElementById("laserMoKpiSection");
+    if (kpiSec) kpiSec.style.display = "none";
+    const imgWrap = document.getElementById("laserMoLayoutImageWrap");
+    if (imgWrap) imgWrap.style.display = "none";
+    laserLayoutPartIntelMap = {};
+    const pBody = document.getElementById("laserMoPreviewPartsBody");
+    if (pBody) pBody.innerHTML = `<tr><td colspan="5" class="loading-cell" style="padding:16px;">Select a Laser Layout above to view its parts.</td></tr>`;
+
+    const modal = document.getElementById("createLaserMoModal");
+    if (modal) modal.style.display = "flex";
+
+    await Promise.all([loadLaserLayouts(), loadLaserRmOptions()]);
+    const sel = document.getElementById("laserSavedLayoutSelect");
+    if (sel) {
+        sel.innerHTML = `<option value="">-- Select Saved Laser Layout --</option>`;
+        allLaserLayouts.forEach(l => {
+            const opt = document.createElement("option");
+            opt.value = l.id;
+            opt.textContent = `${l.layout_name} — ${l.rm_erp} (${(l.parts || []).length} part${(l.parts || []).length > 1 ? "s" : ""})`;
+            sel.appendChild(opt);
+        });
+        if (preselectedLayoutId) {
+            sel.value = preselectedLayoutId;
+            onSavedLaserLayoutSelected();
+        }
+    }
+    recalcLaserSummary();
+}
+
+async function onSavedLaserLayoutSelected() {
+    const lid = document.getElementById("laserSavedLayoutSelect")?.value || "";
+    activeSelectedLaserLayout = allLaserLayouts.find(l => String(l.id) === String(lid)) || null;
+    const hint = document.getElementById("laserSelectedLayoutRmHint");
+    const kpiSec = document.getElementById("laserMoKpiSection");
+    const imgWrap = document.getElementById("laserMoLayoutImageWrap");
+    const imgEl = document.getElementById("laserMoLayoutImagePreview");
+    const imgNameEl = document.getElementById("laserMoLayoutImageName");
+    if (!activeSelectedLaserLayout) {
+        if (hint) hint.textContent = "";
+        if (kpiSec) kpiSec.style.display = "none";
+        if (imgWrap) imgWrap.style.display = "none";
+        recalcLaserSummary();
+        return;
+    }
+
+    if (imgWrap && imgEl) {
+        if (activeSelectedLaserLayout.layout_doc_url) {
+            imgEl.src = activeSelectedLaserLayout.layout_doc_url;
+            if (imgNameEl) imgNameEl.textContent = activeSelectedLaserLayout.layout_doc_filename ? `(${activeSelectedLaserLayout.layout_doc_filename})` : "";
+            imgWrap.style.display = "block";
+        } else {
+            imgEl.src = "";
+            imgWrap.style.display = "none";
+        }
+    }
+
+    const rmLive = laserRmList.find(r => r.rm_code === activeSelectedLaserLayout.rm_erp);
+    const avail = rmLive ? rmLive.available_sheets : "N/A";
+    const thk = rmLive?.thickness || activeSelectedLaserLayout.thickness || "-";
+    const len = rmLive?.length || activeSelectedLaserLayout.length || "-";
+    const wid = rmLive?.width || activeSelectedLaserLayout.width || "-";
+    const sheetWt = rmLive?.weight_per_sheet || activeSelectedLaserLayout.rm_sheet_weight || "-";
+    if (hint) {
+        hint.innerHTML = `RM: <strong>${escapeHtml(activeSelectedLaserLayout.rm_erp)}</strong> &nbsp;|&nbsp; Sheet Size: <strong style="color:#0369a1;">${thk} × ${len} × ${wid} mm</strong> (${sheetWt} kg/sh) &nbsp;|&nbsp; Available: <strong>${avail} Sheets</strong> &nbsp;|&nbsp; Type: ${activeSelectedLaserLayout.is_standard_layout !== false ? "Standard" : "Non-Standard"}`;
+    }
+
+    recalcLaserSummary();
+
+    // Populate separate 4-KPI card set for each part in the layout
+    const parts = activeSelectedLaserLayout.parts || [];
+    const kpiContainer = document.getElementById("laserMoKpiCardsContainer");
+    if (kpiSec) kpiSec.style.display = "flex";
+    if (kpiContainer) {
+        kpiContainer.innerHTML = `<div style="font-size:0.8rem; color:#64748b; padding:8px;"><i class="fa-solid fa-circle-notch fa-spin"></i> Loading demand &amp; WIP stock for ${parts.length} part(s)...</div>`;
+    }
+
+    const cid = window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
+    laserLayoutPartIntelMap = {};
+    try {
+        await Promise.all(parts.map(async p => {
+            const pNo = (p.part_no || "").trim();
+            if (!pNo) return;
+            try {
+                const res = await fetch(`/api/part/${encodeURIComponent(pNo)}?company_id=${encodeURIComponent(cid)}`);
+                if (res.ok) {
+                    laserLayoutPartIntelMap[pNo] = await res.json();
+                }
+            } catch (e) {
+                console.warn("Laser KPI fetch failed for", pNo, e);
+            }
+        }));
+    } finally {
+        renderLaserKpiCards();
+    }
+}
+
+function renderLaserKpiCards() {
+    const kpiContainer = document.getElementById("laserMoKpiCardsContainer");
+    if (!kpiContainer) return;
+    const parts = activeSelectedLaserLayout?.parts || [];
+    if (parts.length === 0) {
+        kpiContainer.innerHTML = "";
+        return;
+    }
+
+    kpiContainer.innerHTML = parts.map(p => {
+        const pNo = (p.part_no || "").trim();
+        const d = laserLayoutPartIntelMap[pNo] || {};
+        const mrp = d.mrp || d.mrp_demand || {};
+        const schedQty = (mrp.monthly_schedule !== undefined && mrp.monthly_schedule !== null) ? Number(mrp.monthly_schedule) : null;
+        const initStock = (mrp.initial_stock !== undefined && mrp.initial_stock !== null) ? Number(mrp.initial_stock) : 0;
+        let qToProd = 0;
+        if (mrp.base_qty_to_produce !== undefined && mrp.base_qty_to_produce !== null) {
+            qToProd = Number(mrp.base_qty_to_produce);
+        } else if (schedQty !== null) {
+            qToProd = Math.max(0, schedQty - initStock);
+        } else {
+            qToProd = Number(mrp.qty_to_produce ?? d.base_qty_to_produce ?? d.qty_to_produce ?? 0);
+        }
+        const excelMo = Number(mrp.excel_mo_produced ?? mrp.sheet_mo_produced ?? mrp.excel_mo_qty ?? d.excel_mo_qty ?? 0);
+        const appMo = Number(mrp.app_mo_produced ?? mrp.app_mo_qty ?? d.app_mo_qty ?? 0);
+        const moProd = Number(mrp.mo_produced ?? mrp.mo_produced_qty ?? d.mo_produced_qty ?? (excelMo + appMo));
+        const wip = Number(mrp.wip_stock ?? d.wip_stock ?? 0);
+        const bal = Math.max(0, qToProd - moProd);
+
+        return `
+            <div style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; background: #ffffff;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                    <strong style="font-size: 0.84rem; color: #0f172a;">${escapeHtml(pNo)}</strong>
+                    <span style="font-size: 0.72rem; background: #f1f5f9; color: #334155; padding: 2px 8px; border-radius: 12px; font-weight: 700;">${p.qty_per_sheet || 1} Nos/Sheet</span>
+                </div>
+                <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;">
+                    <div style="background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 8px; padding: 8px 10px;">
+                        <div style="font-size: 0.65rem; font-weight: 700; color: #6d28d9;">QTY TO PRODUCE</div>
+                        <strong style="font-size: 0.98rem; color: #4c1d95;">${qToProd.toLocaleString()} Nos</strong>
+                        <div style="font-size: 0.65rem; color: #64748b; margin-top: 1px;">MRP Target</div>
+                    </div>
+                    <div style="background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; padding: 8px 10px;">
+                        <div style="font-size: 0.65rem; font-weight: 700; color: #047857;">MO PRODUCED QTY</div>
+                        <strong style="font-size: 0.98rem; color: #065f46;">${moProd.toLocaleString()} Nos</strong>
+                        <div style="font-size: 0.65rem; color: #64748b; margin-top: 1px;">${excelMo.toLocaleString()} Excel + ${appMo.toLocaleString()} App</div>
+                    </div>
+                    <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 8px 10px;">
+                        <div style="font-size: 0.65rem; font-weight: 700; color: #b45309;">BALANCE TO PRODUCE</div>
+                        <strong style="font-size: 0.98rem; color: #92400e;">${bal.toLocaleString()} Nos</strong>
+                        <div style="font-size: 0.65rem; color: #64748b; margin-top: 1px;">${qToProd.toLocaleString()} - ${moProd.toLocaleString()}</div>
+                    </div>
+                    <div style="background: #faf5ff; border: 1px solid #e9d5ff; border-radius: 8px; padding: 8px 10px;">
+                        <div style="font-size: 0.65rem; font-weight: 700; color: #7e22ce;">WIP STOCK</div>
+                        <strong style="font-size: 0.98rem; color: #6b21a8;">${wip.toLocaleString()} Nos</strong>
+                        <div style="font-size: 0.65rem; color: #64748b; margin-top: 1px;">Tara ERP WIP</div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join("");
+}
+
+function closeCreateLaserMoModal() {
+    const modal = document.getElementById("createLaserMoModal");
+    if (modal) modal.style.display = "none";
+}
+
+async function loadLaserRmOptions() {
+    const sel = document.getElementById("laserRmSelect");
+    if (!sel) return;
+    sel.innerHTML = `<option value="">Loading RM sheets...</option>`;
+    try {
+        const cid = window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
+        const res = await fetch(`/api/clean/rms?company_id=${encodeURIComponent(cid)}`);
+        const rms = res.ok ? await res.json() : [];
+        laserRmList = Array.isArray(rms) ? rms : [];
+        sel.innerHTML = `<option value="">-- Select RM Sheet --</option>`;
+        laserRmList.forEach(r => {
+            const opt = document.createElement("option");
+            opt.value = r.rm_code;
+            opt.textContent = `${r.rm_code} (${r.available_sheets ?? 0} sheets)`;
+            sel.appendChild(opt);
+        });
+    } catch (e) {
+        sel.innerHTML = `<option value="">Failed to load RMs</option>`;
+    }
+}
+
+function onLaserRmChanged() {
+    const code = document.getElementById("laserRmSelect")?.value || "";
+    const rm = laserRmList.find(r => r.rm_code === code);
+    const hint = document.getElementById("laserRmInfoHint");
+    if (hint) {
+        if (rm) {
+            hint.textContent = `Grade: ${rm.grade || "-"} | Size: ${rm.thickness || "-"} × ${rm.length || "-"} × ${rm.width || "-"} mm | Sheet Wt: ${rm.weight_per_sheet || "-"} kg | Avail: ${rm.available_sheets ?? 0}`;
+        } else {
+            hint.textContent = "";
+        }
+    }
+    recalcLaserSummary();
+}
+
+function handleLaserLayoutDocUpload(input) {
+    const file = input?.files?.[0];
+    const stat = document.getElementById("laserLayoutDocStatus");
+    if (!file) {
+        laserLayoutDocUrl = "";
+        laserLayoutDocFilename = "";
+        if (stat) stat.textContent = "";
+        return;
+    }
+    laserLayoutDocFilename = file.name;
+    const reader = new FileReader();
+    reader.onload = () => {
+        laserLayoutDocUrl = reader.result || "";
+        if (stat) stat.textContent = `Attached: ${file.name}`;
+    };
+    reader.readAsDataURL(file);
+}
+
+function searchLaserParts(q) {
+    clearTimeout(laserPartSearchTimer);
+    const dd = document.getElementById("laserPartDropdown");
+    if (!q || q.trim().length < 2) {
+        if (dd) dd.style.display = "none";
+        return;
+    }
+    laserPartSearchTimer = setTimeout(async () => {
+        try {
+            const cid = window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
+            const res = await fetch(`/api/parts/search-blank?q=${encodeURIComponent(q.trim())}&company_id=${encodeURIComponent(cid)}`);
+            const items = res.ok ? await res.json() : [];
+            if (!dd) return;
+            if (!items || items.length === 0) {
+                dd.innerHTML = `<div style="padding:10px; font-size:0.8rem; color:#64748b;">No matching parts found.</div>`;
+                dd.style.display = "block";
+                return;
+            }
+            dd.innerHTML = items.slice(0, 15).map(p => `
+                <div onclick='selectLaserPartItem(${JSON.stringify(p).replace(/'/g, "&#39;")})' style="padding:8px 12px; cursor:pointer; border-bottom:1px solid #f1f5f9; font-size:0.82rem;">
+                    <strong>${escapeHtml(p.part_no)}</strong>
+                    <span style="color:#64748b; margin-left:6px;">${escapeHtml(p.grade || "")} ${p.thickness || ""}×${p.length || ""}×${p.width || ""}</span>
+                </div>
+            `).join("");
+            dd.style.display = "block";
+        } catch (e) {
+            console.error(e);
+        }
+    }, 220);
+}
+
+function selectLaserPartItem(p) {
+    laserSelectedPartSpec = p;
+    const inp = document.getElementById("laserPartSearchInput");
+    const qtyInp = document.getElementById("laserPartQtyPerSheet");
+    const wtInp = document.getElementById("laserPartUnitWeight");
+    const hint = document.getElementById("laserSelectedPartHint");
+    const dd = document.getElementById("laserPartDropdown");
+
+    if (inp) inp.value = p.part_no || "";
+    if (qtyInp) qtyInp.value = Math.max(1, parseInt(p.offtake || 1, 10));
+    const calcWt = p.weight && Number(p.weight) > 0
+        ? Number(p.weight)
+        : ((Number(p.thickness || 0) * Number(p.length || 0) * Number(p.width || 0) * 7.85) / 1000000.0);
+    if (wtInp) wtInp.value = calcWt.toFixed(3);
+    if (hint) hint.textContent = `${p.part_desc || ""} | Size: ${p.thickness || "-"} × ${p.length || "-"} × ${p.width || "-"} mm`;
+    if (dd) dd.style.display = "none";
+}
+
+function addPartToLaserLayout() {
+    const partNo = (document.getElementById("laserPartSearchInput")?.value || "").trim();
+    if (!partNo) {
+        alert("Please search and select a Part Number first.");
+        return;
+    }
+    const qtyPerSheet = Math.max(1, parseInt(document.getElementById("laserPartQtyPerSheet")?.value || "1", 10));
+    const unitWt = Math.max(0, parseFloat(document.getElementById("laserPartUnitWeight")?.value || "0"));
+    const spec = laserSelectedPartSpec && laserSelectedPartSpec.part_no === partNo ? laserSelectedPartSpec : {};
+
+    laserAddedParts.push({
+        part_no: partNo,
+        base_part: spec.base_part || partNo.split(" - ")[0],
+        part_desc: spec.part_desc || "",
+        grade: spec.grade || "",
+        thickness: spec.thickness || "",
+        length: spec.length || "",
+        width: spec.width || "",
+        weight_kg: Number(unitWt.toFixed(3)),
+        qty_per_sheet: qtyPerSheet
+    });
+
+    laserSelectedPartSpec = null;
+    const inp = document.getElementById("laserPartSearchInput");
+    if (inp) inp.value = "";
+    const hint = document.getElementById("laserSelectedPartHint");
+    if (hint) hint.textContent = "";
+
+    renderLaserAddedParts();
+}
+
+function removeLaserAddedPart(idx) {
+    laserAddedParts.splice(idx, 1);
+    renderLaserAddedParts();
+}
+
+function updateLaserPartRowField(idx, field, rawVal) {
+    if (!laserAddedParts[idx]) return;
+    if (field === "weight_kg") {
+        laserAddedParts[idx].weight_kg = Math.max(0, Number(parseFloat(rawVal || "0").toFixed(3)));
+    } else if (field === "qty_per_sheet") {
+        laserAddedParts[idx].qty_per_sheet = Math.max(1, parseInt(rawVal || "1", 10));
+    }
+}
+
+function renderLaserAddedParts() {
+    const tbody = document.getElementById("laserAddedPartsBody");
+    if (tbody) {
+        if (laserAddedParts.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="5" class="loading-cell" style="padding:16px;">No parts added yet. Search and add parts above.</td></tr>`;
+        } else {
+            tbody.innerHTML = laserAddedParts.map((p, idx) => `
+                <tr>
+                    <td><strong>${escapeHtml(p.part_no)}</strong></td>
+                    <td>${p.thickness || "-"} × ${p.length || "-"} × ${p.width || "-"}</td>
+                    <td><input type="number" step="0.001" min="0" value="${Number(p.weight_kg || 0).toFixed(3)}" onchange="updateLaserPartRowField(${idx}, 'weight_kg', this.value)" style="width:82px; text-align:center; height:30px; border:1px solid #cbd5e1; border-radius:4px; font-weight:600;"> kg</td>
+                    <td><input type="number" step="1" min="1" value="${p.qty_per_sheet || 1}" onchange="updateLaserPartRowField(${idx}, 'qty_per_sheet', this.value)" style="width:68px; text-align:center; height:30px; border:1px solid #cbd5e1; border-radius:4px; font-weight:700;"> /sh</td>
+                    <td style="text-align:right;">
+                        <button type="button" class="btn btn-danger btn-sm" onclick="removeLaserAddedPart(${idx})" style="padding:2px 8px;">
+                            <i class="fa-solid fa-trash"></i>
+                        </button>
+                    </td>
+                </tr>
+            `).join("");
+        }
+    }
+}
+
+function recalcLaserSummary() {
+    const sheets = Math.max(1, parseInt(document.getElementById("laserSheetsRequired")?.value || "1", 10));
+    const layout = activeSelectedLaserLayout;
+    const pBody = document.getElementById("laserMoPreviewPartsBody");
+    const parts = layout?.parts || [];
+    if (pBody) {
+        if (!layout || parts.length === 0) {
+            pBody.innerHTML = `<tr><td colspan="5" class="loading-cell" style="padding:16px;">Select a Laser Layout above to view its parts.</td></tr>`;
+        } else {
+            pBody.innerHTML = parts.map(p => `
+                <tr>
+                    <td><strong>${escapeHtml(p.part_no)}</strong></td>
+                    <td>${p.thickness || "-"} × ${p.length || "-"} × ${p.width || "-"}</td>
+                    <td>${Number(p.weight_kg || 0).toFixed(3)} kg</td>
+                    <td><strong>${p.qty_per_sheet || 1}</strong> /sh</td>
+                    <td><strong>${(p.qty_per_sheet || 1) * sheets} Nos</strong></td>
+                </tr>
+            `).join("");
+        }
+    }
+
+    const rmLive = layout ? laserRmList.find(r => r.rm_code === layout.rm_erp) : null;
+    const sheetWt = Number(rmLive?.weight_per_sheet || layout?.rm_sheet_weight || 0);
+    const totalRmWt = sheetWt * sheets;
+
+    let totalQty = 0;
+    let totalPartWt = 0;
+    parts.forEach(p => {
+        const q = (p.qty_per_sheet || 1) * sheets;
+        totalQty += q;
+        totalPartWt += q * Number(p.weight_kg || 0);
+    });
+
+    const yieldPct = totalRmWt > 0 ? Math.min(100, (totalPartWt / totalRmWt) * 100) : 0;
+    const scrapWt = Math.max(0, totalRmWt - totalPartWt);
+
+    const qEl = document.getElementById("laserPreviewTotalQty");
+    const yEl = document.getElementById("laserPreviewYield");
+    const sEl = document.getElementById("laserPreviewScrap");
+    if (qEl) qEl.textContent = `${totalQty} Nos`;
+    if (yEl) yEl.textContent = `${yieldPct.toFixed(1)}%`;
+    if (sEl) sEl.textContent = `${scrapWt.toFixed(2)} kg`;
+}
+
+async function submitLaserMoForm(e) {
+    e.preventDefault();
+    const layout = activeSelectedLaserLayout;
+    if (!layout) {
+        alert("Please select a saved Laser Layout first.");
+        return;
+    }
+    const rmCode = layout.rm_erp;
+    const parts = layout.parts || [];
+    if (parts.length === 0) {
+        alert("Selected Laser Layout has no parts.");
+        return;
+    }
+
+    const sheets = Math.max(1, parseInt(document.getElementById("laserSheetsRequired")?.value || "1", 10));
+    const rm = laserRmList.find(r => r.rm_code === rmCode) || {};
+    const availSheets = Number(rm.available_sheets ?? 0);
+    const stockOk = availSheets >= sheets;
+    const sheetWt = Number(rm.weight_per_sheet || layout.rm_sheet_weight || 0);
+    const totalRmWt = sheetWt * sheets;
+    const totalPartWt = parts.reduce((acc, p) => acc + ((p.qty_per_sheet || 1) * sheets * Number(p.weight_kg || 0)), 0);
+    const yieldPct = totalRmWt > 0 ? Math.min(100, (totalPartWt / totalRmWt) * 100) : 0;
+    const scrapWt = Math.max(0, totalRmWt - totalPartWt);
+
+    const failed = [];
+    if (!stockOk) failed.push(`Insufficient RM Stock (${availSheets} < ${sheets} sheets)`);
+
+    const cid = window._activeUnit || window.AUTH_COMPANY_ID || "PEPIPL";
+    const payload = {
+        company_id: cid,
+        branch_code: cid,
+        rm_erp: rmCode,
+        grade: layout.grade || rm.grade || parts[0]?.grade || "",
+        thickness: layout.thickness || rm.thickness || parts[0]?.thickness || null,
+        length: layout.length || rm.length || null,
+        width: layout.width || rm.width || null,
+        rm_sheet_weight: sheetWt,
+        layout_name: layout.layout_name,
+        is_standard_layout: layout.is_standard_layout !== false,
+        layout_doc_url: layout.layout_doc_url || "",
+        layout_doc_filename: layout.layout_doc_filename || "",
+        sheets_required: sheets,
+        yield_pct: Number(yieldPct.toFixed(2)),
+        scrap_weight: Number(scrapWt.toFixed(3)),
+        notes: (document.getElementById("laserMoNotes")?.value || "").trim(),
+        parts: parts.map(p => ({ ...p, total_qty: (p.qty_per_sheet || 1) * sheets })),
+        constraints_status: {
+            all_satisfied: failed.length === 0,
+            failed_constraints: failed,
+            rm_stock_ok: stockOk
+        }
+    };
+
+    const btn = document.getElementById("submitLaserMoBtn");
+    if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Creating...`; }
+    try {
+        const res = await fetch("/api/laser/create", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            alert(`Failed to create Laser MO: ${data.error || "Server error"}`);
+            return;
+        }
+        closeCreateLaserMoModal();
+        await Promise.all([loadLaserStats(), loadLaserMos()]);
+        alert(`✅ Laser MO ${data.mo_number} created!\nStage: ${data.current_stage} (${data.status})`);
+    } catch (err) {
+        alert(`Failed to create Laser MO: ${err.message}`);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> Create &amp; Submit Laser MO`; }
+    }
+}
+
+async function openLaserReviewModal(moNumber) {
+    const modal = document.getElementById("reviewLaserMoModal");
+    const body = document.getElementById("reviewLaserBody");
+    const footer = document.getElementById("reviewLaserFooter");
+    const title = document.getElementById("reviewLaserTitle");
+    const sub = document.getElementById("reviewLaserSubtitle");
+    if (!modal || !body) return;
+
+    try {
+        const res = await fetch(`/api/laser/${encodeURIComponent(moNumber)}`);
+        if (!res.ok) throw new Error("Laser MO not found");
+        const mo = await res.json();
+
+        if (title) {
+            title.innerHTML = mo.erp_mo_number
+                ? `<i class="fa-solid fa-bolt" style="color:#ea580c;"></i> ${escapeHtml(mo.erp_mo_number)} <small style="color:#64748b; font-weight:600;">(${escapeHtml(mo.mo_number)})</small>`
+                : `<i class="fa-solid fa-bolt" style="color:#ea580c;"></i> ${escapeHtml(mo.mo_number)}`;
+        }
+        if (sub) sub.textContent = `${mo.company_id || ""} • ${mo.layout_name || ""} • ${mo.status || ""}`;
+
+        window._activeReviewLaserMo = mo;
+        const partsRows = (mo.parts || []).map(p => `
+            <tr>
+                <td><strong>${escapeHtml(p.part_no)}</strong></td>
+                <td>${p.thickness || "-"} × ${p.length || "-"} × ${p.width || "-"}</td>
+                <td>${Number(p.weight_kg || 0).toFixed(3)} kg</td>
+                <td>${p.qty_per_sheet || 1} /sh</td>
+                <td><strong>${p.total_qty || ((p.qty_per_sheet || 1) * (mo.sheets_required || 1))} Nos</strong></td>
+            </tr>
+        `).join("");
+
+        const auditHtml = (mo.audit_trail || []).map(a => `
+            <div style="font-size:0.78rem; padding:6px 10px; border-left:3px solid #ea580c; background:#f8fafc; margin-bottom:6px;">
+                <strong>${escapeHtml(a.action)}</strong> by ${escapeHtml(a.actor_name || a.actor_role)}
+                <span style="color:#64748b; margin-left:6px;">${escapeHtml(String(a.timestamp || "").split("T")[0])}</span>
+                <div style="color:#334155;">${escapeHtml(a.remarks || "")}</div>
+            </div>
+        `).join("");
+
+        const sheetSizeTxt = (mo.thickness && mo.length && mo.width) ? `${mo.thickness} × ${mo.length} × ${mo.width} mm` : "-";
+
+        body.innerHTML = `
+            <div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:10px; background:#fff7ed; padding:12px; border-radius:8px; border:1px solid #fed7aa;">
+                <div><small style="color:#64748b;">RM SHEET</small><div style="font-weight:700;">${escapeHtml(mo.rm_erp || "-")}</div><small style="color:#0369a1; font-weight:600;">${escapeHtml(sheetSizeTxt)}</small></div>
+                <div><small style="color:#64748b;">SHEETS</small><div style="font-weight:700;">${mo.sheets_required || 1} Sheets</div><small style="color:#64748b;">${mo.target_qty || 0} Total Nos</small></div>
+                <div><small style="color:#64748b;">EST. YIELD</small><div style="font-weight:700; color:#059669;">${Number(mo.yield_pct || 0).toFixed(1)}%</div><small style="color:#b45309;">Skeleton: ${Number(mo.scrap_weight || 0).toFixed(2)} kg</small></div>
+                <div><small style="color:#64748b;">STAGE</small><div style="font-weight:700;">${escapeHtml(mo.current_stage || "-")}</div><small style="color:#64748b;">${escapeHtml(mo.status || "")}</small></div>
+            </div>
+            <table class="mo-table" style="font-size:0.82rem;">
+                <thead><tr><th>Part No</th><th>Blank Size</th><th>Part Wt</th><th>Qty / Sheet</th><th>Total Qty</th></tr></thead>
+                <tbody>${partsRows}</tbody>
+            </table>
+            ${mo.layout_doc_url ? `<div><strong>Layout Attachment:</strong><br><img src="${escapeHtml(mo.layout_doc_url)}" style="max-width:100%; max-height:240px; border-radius:8px; border:1px solid #e2e8f0; margin-top:6px;"></div>` : ""}
+            <div><strong>Audit Trail</strong><div style="margin-top:6px;">${auditHtml}</div></div>
+        `;
+
+        const canApprove = (currentRole === "purchase" && mo.current_stage === "PURCHASE" && mo.status === "PENDING_PURCHASE")
+            || (currentRole === "erp" && mo.current_stage === "ERP" && mo.status === "PENDING_ERP");
+        const canResubmit = (currentRole === "laser" && mo.status === "REJECTED");
+
+        let btns = `
+            <button type="button" class="btn btn-secondary" onclick="printLaserMoSlip()" style="border-color:#0284c7; color:#0369a1; font-weight:700;">
+                <i class="fa-solid fa-print"></i> Print Slip
+            </button>
+            <button type="button" class="btn btn-secondary" onclick="closeLaserReviewModal()">Close</button>
+        `;
+        if (canApprove) {
+            btns = `
+                <button type="button" class="btn btn-danger" onclick="rejectLaserMo('${escapeHtml(mo.mo_number)}')">Reject</button>
+                <button type="button" class="btn btn-primary" onclick="approveLaserMo('${escapeHtml(mo.mo_number)}', '${escapeHtml(mo.current_stage)}')">
+                    <i class="fa-solid fa-check"></i> ${mo.current_stage === "ERP" ? "Release to ERP" : "Approve & Route to ERP"}
+                </button>
+            ` + btns;
+        } else if (canResubmit) {
+            btns = `
+                <button type="button" class="btn btn-primary" onclick="resubmitLaserMo('${escapeHtml(mo.mo_number)}')">
+                    <i class="fa-solid fa-rotate-right"></i> Resubmit Laser MO
+                </button>
+            ` + btns;
+        }
+        if (footer) footer.innerHTML = btns;
+        modal.style.display = "flex";
+    } catch (e) {
+        alert(`Failed to load Laser MO: ${e.message}`);
+    }
+}
+
+function closeLaserReviewModal() {
+    const modal = document.getElementById("reviewLaserMoModal");
+    if (modal) modal.style.display = "none";
+}
+
+async function approveLaserMo(moNumber, stage) {
+    let erpNo = "";
+    if (stage === "ERP") {
+        erpNo = prompt("Enter ERP MO Number (optional):") || "";
+    }
+    const res = await fetch(`/api/laser/${encodeURIComponent(moNumber)}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ remarks: "Approved", erp_mo_number: erpNo })
+    });
+    const d = await res.json();
+    if (!res.ok) return alert(d.error || "Failed to approve");
+    closeLaserReviewModal();
+    await Promise.all([loadLaserStats(), loadLaserMos()]);
+}
+
+async function rejectLaserMo(moNumber) {
+    const reason = prompt("Enter rejection reason:");
+    if (!reason || !reason.trim()) return;
+    const res = await fetch(`/api/laser/${encodeURIComponent(moNumber)}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: reason.trim() })
+    });
+    const d = await res.json();
+    if (!res.ok) return alert(d.error || "Failed to reject");
+    closeLaserReviewModal();
+    await Promise.all([loadLaserStats(), loadLaserMos()]);
+}
+
+async function resubmitLaserMo(moNumber) {
+    const res = await fetch(`/api/laser/${encodeURIComponent(moNumber)}/resubmit`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ revision_remarks: "Revised & resubmitted by Laser Team" })
+    });
+    const d = await res.json();
+    if (!res.ok) return alert(d.error || "Failed to resubmit");
+    closeLaserReviewModal();
+    await Promise.all([loadLaserStats(), loadLaserMos()]);
+}
+
+async function cancelLaserMo(moNumber) {
+    if (!confirm(`Cancel Laser MO ${moNumber}?`)) return;
+    const reason = prompt("Cancellation reason (optional):") || "";
+    const res = await fetch(`/api/laser/${encodeURIComponent(moNumber)}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason })
+    });
+    const d = await res.json();
+    if (!res.ok) return alert(d.error || "Failed to cancel");
+    await Promise.all([loadLaserStats(), loadLaserMos()]);
+}
+
+window.switchLaserSubPage = switchLaserSubPage;
+window.loadLaserLayouts = loadLaserLayouts;
+window.renderLaserLayouts = renderLaserLayouts;
+window.openCreateLaserLayoutModal = openCreateLaserLayoutModal;
+window.openEditLaserLayoutModal = openEditLaserLayoutModal;
+window.updateLaserPartRowField = updateLaserPartRowField;
+window.closeCreateLaserLayoutModal = closeCreateLaserLayoutModal;
+window.submitLaserLayoutForm = submitLaserLayoutForm;
+window.deleteLaserLayout = deleteLaserLayout;
+window.onSavedLaserLayoutSelected = onSavedLaserLayoutSelected;
+window.renderLaserKpiCards = renderLaserKpiCards;
+function printLaserMoSlip() {
+    const mo = window._activeReviewLaserMo;
+    if (!mo) return;
+    const w = window.open("", "_blank", "width=950,height=780");
+    if (!w) return alert("Please allow pop-ups to print the Laser MO Slip.");
+    const sheetSize = (mo.thickness && mo.length && mo.width) ? `${mo.thickness} × ${mo.length} × ${mo.width} mm` : "-";
+    const partsHtml = (mo.parts || []).map((p, idx) => `
+        <tr>
+            <td style="text-align:center;">${idx + 1}</td>
+            <td><strong>${escapeHtml(p.part_no)}</strong></td>
+            <td>${escapeHtml(p.part_desc || "-")}</td>
+            <td style="text-align:center;">${p.thickness || "-"} × ${p.length || "-"} × ${p.width || "-"}</td>
+            <td style="text-align:right;">${Number(p.weight_kg || 0).toFixed(3)} kg</td>
+            <td style="text-align:center;">${p.qty_per_sheet || 1}</td>
+            <td style="text-align:right;"><strong>${p.total_qty || ((p.qty_per_sheet || 1) * (mo.sheets_required || 1))} Nos</strong></td>
+        </tr>
+    `).join("");
+    const auditHtml = (mo.audit_trail || []).map(a => `
+        <tr>
+            <td><strong>${escapeHtml(a.action || "")}</strong></td>
+            <td>${escapeHtml(a.actor_name || a.actor_role || "")}</td>
+            <td>${escapeHtml(a.stage || "")}</td>
+            <td>${escapeHtml(String(a.timestamp || "").split("T")[0])}</td>
+            <td>${escapeHtml(a.remarks || "")}</td>
+        </tr>
+    `).join("");
+    const headerTitle = mo.erp_mo_number
+        ? `<div style="font-size:20px; font-weight:800; color:#065f46;">ERP MO #: ${escapeHtml(mo.erp_mo_number)}</div><div style="font-size:13px; color:#475569;">Laser App MO #: ${escapeHtml(mo.mo_number)}</div>`
+        : `<div style="font-size:20px; font-weight:800; color:#9a3412;">Laser MO #: ${escapeHtml(mo.mo_number)}</div>`;
+
+    w.document.write(`<!DOCTYPE html><html><head><title>Laser MO Slip - ${escapeHtml(mo.mo_number)}</title>
+        <style>
+            @page { size: A4 portrait; margin: 12mm; }
+            * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; box-sizing: border-box; }
+            body { font-family: Arial, sans-serif; color: #0f172a; margin: 0; padding: 14px; font-size: 12px; }
+            .hdr { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 12px; }
+            .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+            .box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; background: #f8fafc; }
+            .box small { display: block; font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; }
+            .box strong { font-size: 13px; color: #0f172a; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 11px; }
+            th, td { border: 1px solid #cbd5e1; padding: 6px 8px; }
+            th { background: #f1f5f9; text-align: left; font-weight: 700; }
+            .img-wrap { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px; text-align: center; margin-bottom: 12px; page-break-inside: avoid; }
+            .img-wrap img { max-width: 100%; max-height: 280px; object-fit: contain; }
+        </style>
+        </head><body>
+        <div class="hdr">
+            <div>
+                <div style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;">${escapeHtml(mo.company_id || "PEPIPL")} &bull; Laser Cutting Material Order</div>
+                ${headerTitle}
+            </div>
+            <div style="text-align:right;">
+                <div><strong>Date:</strong> ${escapeHtml(mo.date || "")}</div>
+                <div><strong>Status:</strong> ${escapeHtml(mo.status || "")} (${escapeHtml(mo.current_stage || "")})</div>
+                <div><strong>Layout:</strong> ${escapeHtml(mo.layout_name || "-")} (${mo.is_standard_layout !== false ? "Standard" : "Non-Standard"})</div>
+            </div>
+        </div>
+        <div class="grid">
+            <div class="box"><small>RM Sheet</small><strong>${escapeHtml(mo.rm_erp || "-")}</strong></div>
+            <div class="box"><small>Sheet Size</small><strong>${escapeHtml(sheetSize)}</strong></div>
+            <div class="box"><small>RM Sheets &amp; Total Qty</small><strong>${mo.sheets_required || 1} Sheets (${mo.target_qty || 0} Nos)</strong></div>
+            <div class="box"><small>Est. Yield &amp; Skeleton</small><strong>${Number(mo.yield_pct || 0).toFixed(1)}% (Skeleton: ${Number(mo.scrap_weight || 0).toFixed(2)} kg)</strong></div>
+        </div>
+        <table>
+            <thead><tr><th style="text-align:center;">#</th><th>Part No</th><th>Description</th><th style="text-align:center;">Blank Size (mm)</th><th style="text-align:right;">Part Wt</th><th style="text-align:center;">Qty/Sh</th><th style="text-align:right;">Total Qty</th></tr></thead>
+            <tbody>${partsHtml}</tbody>
+        </table>
+        ${mo.layout_doc_url ? `<div class="img-wrap"><div style="font-weight:700; margin-bottom:6px; text-align:left;">Nesting / Layout Drawing</div><img src="${escapeHtml(mo.layout_doc_url)}"></div>` : ""}
+        <table>
+            <thead><tr><th>Action</th><th>Actor</th><th>Stage</th><th>Date</th><th>Remarks</th></tr></thead>
+            <tbody>${auditHtml}</tbody>
+        </table>
+        ${mo.notes ? `<div style="border:1px solid #cbd5e1; padding:8px; border-radius:6px;"><strong>Notes:</strong> ${escapeHtml(mo.notes)}</div>` : ""}
+        </body></html>`);
+    w.document.close();
+    setTimeout(() => { try { w.focus(); w.print(); } catch (_) {} }, 300);
+}
+
+window.printLaserMoSlip = printLaserMoSlip;
+window.showLaserMoView = showLaserMoView;
+window.loadLaserMos = loadLaserMos;
+window.loadLaserStats = loadLaserStats;
+window.filterLaserMos = filterLaserMos;
+window.renderLaserMos = renderLaserMos;
+window.openCreateLaserMoModal = openCreateLaserMoModal;
+window.closeCreateLaserMoModal = closeCreateLaserMoModal;
+window.onLaserRmChanged = onLaserRmChanged;
+window.handleLaserLayoutDocUpload = handleLaserLayoutDocUpload;
+window.searchLaserParts = searchLaserParts;
+window.selectLaserPartItem = selectLaserPartItem;
+window.addPartToLaserLayout = addPartToLaserLayout;
+window.removeLaserAddedPart = removeLaserAddedPart;
+window.recalcLaserSummary = recalcLaserSummary;
+window.submitLaserMoForm = submitLaserMoForm;
+window.openLaserReviewModal = openLaserReviewModal;
+window.closeLaserReviewModal = closeLaserReviewModal;
+window.approveLaserMo = approveLaserMo;
+window.rejectLaserMo = rejectLaserMo;
+window.resubmitLaserMo = resubmitLaserMo;
+window.cancelLaserMo = cancelLaserMo;
+
 
 

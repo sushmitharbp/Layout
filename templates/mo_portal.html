@@ -67,6 +67,11 @@
                         <i class="fa-solid fa-chart-pie"></i>
                         <span>Summary</span>
                     </button>
+                    <button class="mo-nav-tab" id="navTabLaser" style="display: none;" onclick="showLaserMoView()">
+                        <i class="fa-solid fa-bolt" style="color: #ea580c;"></i>
+                        <span>Laser MO</span>
+                        <span class="nav-tab-count" id="sideNavLaserCount" style="background: #ffedd5; color: #c2410c;">0</span>
+                    </button>
                 </nav>
             </div>
 
@@ -409,6 +414,159 @@
                         Next <i class="fa-solid fa-chevron-right"></i>
                     </button>
                 </div>
+            </div>
+        </main>
+
+        <!-- 2b. Laser MO Workspace View (Separate from Shearing, No OptiCutter) -->
+        <main class="mo-main-content" id="laserMoView" style="display: none;">
+            <section class="dept-workspace-banner" style="background: linear-gradient(135deg, #431407 0%, #9a3412 55%, #ea580c 100%); color: #fff;">
+                <div class="banner-left">
+                    <div class="banner-icon" style="background: rgba(255,255,255,0.16); color: #fed7aa;">
+                        <i class="fa-solid fa-bolt"></i>
+                    </div>
+                    <div class="banner-info">
+                        <h2>Laser Cutting MO Workspace</h2>
+                        <p>Add parts by RM sheet &amp; nesting layout, then create Laser MOs directly (Purchase &amp; ERP approval, no OptiCutter).</p>
+                    </div>
+                </div>
+                <div class="banner-right" style="display: flex; align-items: center; gap: 10px;">
+                    <button class="btn btn-ghost" id="laserNewLayoutBtn" onclick="openCreateLaserLayoutModal()" style="background: rgba(255,255,255,0.16); color: #fff; border: 1.5px solid rgba(255,255,255,0.4); font-weight: 700;">
+                        <i class="fa-solid fa-layer-group"></i> + New Laser Layout
+                    </button>
+                    <button class="btn btn-primary" id="laserCreateMoBtn" onclick="openCreateLaserMoModal()" style="background: #ffffff; color: #c2410c; border: none; font-weight: 700;">
+                        <i class="fa-solid fa-plus-circle"></i> Create Laser MO
+                    </button>
+                </div>
+            </section>
+
+            <!-- 2-Page Switcher inside Laser Workspace -->
+            <div style="display: flex; gap: 8px; border-bottom: 2px solid #e2e8f0; padding-bottom: 10px;">
+                <button type="button" class="filter-tab active" id="laserTabBtnMos" onclick="switchLaserSubPage('mos')" style="font-weight: 700;">
+                    <i class="fa-solid fa-bolt" style="color: #ea580c;"></i> Laser MOs
+                </button>
+                <button type="button" class="filter-tab" id="laserTabBtnLayouts" onclick="switchLaserSubPage('layouts')" style="font-weight: 700;">
+                    <i class="fa-solid fa-layer-group" style="color: #0284c7;"></i> Laser Layouts (One-Time Setup) <span id="laserLayoutsCountBadge" style="background: #e0f2fe; color: #0369a1; padding: 1px 7px; border-radius: 10px; font-size: 0.72rem; margin-left: 4px;">0</span>
+                </button>
+            </div>
+
+            <!-- SUB-PAGE A: LASER MOs -->
+            <div id="laserSubPageMos" style="display: flex; flex-direction: column; gap: 18px;">
+
+            <!-- Laser KPI Cards -->
+            <section class="mo-stats-grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));">
+                <div class="mo-stat-card" onclick="filterLaserMos('all')">
+                    <div class="stat-icon total" style="background: #ffedd5; color: #c2410c;"><i class="fa-solid fa-bolt"></i></div>
+                    <div class="stat-info">
+                        <span class="stat-value" id="laserStatTotal">0</span>
+                        <span class="stat-label">Total Laser MOs</span>
+                    </div>
+                </div>
+                <div class="mo-stat-card" onclick="filterLaserMos('pending_purchase')">
+                    <div class="stat-icon purchase"><i class="fa-solid fa-cart-shopping"></i></div>
+                    <div class="stat-info">
+                        <span class="stat-value" id="laserStatPurchase">0</span>
+                        <span class="stat-label">Pending Purchase</span>
+                    </div>
+                </div>
+                <div class="mo-stat-card" onclick="filterLaserMos('pending_erp')">
+                    <div class="stat-icon erp"><i class="fa-solid fa-network-wired"></i></div>
+                    <div class="stat-info">
+                        <span class="stat-value" id="laserStatErp">0</span>
+                        <span class="stat-label">Pending ERP</span>
+                    </div>
+                </div>
+                <div class="mo-stat-card" onclick="filterLaserMos('released')">
+                    <div class="stat-icon released"><i class="fa-solid fa-check-double"></i></div>
+                    <div class="stat-info">
+                        <span class="stat-value" id="laserStatReleased">0</span>
+                        <span class="stat-label">Released to ERP</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Laser Filter Bar -->
+            <section class="mo-filters-bar">
+                <div class="filter-tabs" id="laserFilterTabs">
+                    <button class="filter-tab active" data-filter="all" onclick="filterLaserMos('all', this)">All Laser MOs</button>
+                    <button class="filter-tab" data-filter="my_action" onclick="filterLaserMos('my_action', this)"><i class="fa-solid fa-bell"></i> Action Required (<span id="laserMyActionCount">0</span>)</button>
+                    <button class="filter-tab" data-filter="pending" onclick="filterLaserMos('pending', this)">Pending Approval</button>
+                    <button class="filter-tab" data-filter="released" onclick="filterLaserMos('released', this)">Released</button>
+                    <button class="filter-tab" data-filter="rejected" onclick="filterLaserMos('rejected', this)">Rejected</button>
+                    <button class="filter-tab" data-filter="cancelled" onclick="filterLaserMos('cancelled', this)">Cancelled</button>
+                </div>
+                <div class="filter-inputs" style="display: flex; align-items: center; gap: 10px;">
+                    <div class="search-box-wrap" style="min-width: 260px;">
+                        <i class="fa-solid fa-magnifying-glass"></i>
+                        <input type="text" id="laserSearchInput" placeholder="Search Laser MO#, RM, Layout, Part..." oninput="renderLaserMos()">
+                    </div>
+                    <button class="btn btn-icon" onclick="loadLaserMos(); loadLaserStats();" title="Refresh">
+                        <i class="fa-solid fa-rotate"></i>
+                    </button>
+                </div>
+            </section>
+
+            <!-- Laser MOs Table -->
+            <section class="mo-table-container">
+                <div class="mo-table-responsive">
+                    <table class="mo-table" id="laserOrdersTable">
+                        <thead>
+                            <tr>
+                                <th>Laser MO # &amp; Date</th>
+                                <th>RM Sheet</th>
+                                <th>Layout</th>
+                                <th>Parts Added &amp; Qty</th>
+                                <th>Sheets</th>
+                                <th>Yield %</th>
+                                <th>Workflow Route</th>
+                                <th>Stage</th>
+                                <th>Status</th>
+                                <th style="text-align: right;">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="laserMoTableBody">
+                            <tr><td colspan="10" class="loading-cell"><i class="fa-solid fa-circle-notch fa-spin"></i> Loading Laser MOs...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+            </div>
+
+            <!-- SUB-PAGE B: LASER LAYOUTS (ONE-TIME SETUP) -->
+            <div id="laserSubPageLayouts" style="display: none; flex-direction: column; gap: 16px;">
+                <section class="mo-filters-bar">
+                    <div style="font-weight: 700; color: #1e293b; display: flex; align-items: center; gap: 8px;">
+                        <i class="fa-solid fa-layer-group" style="color: #0284c7;"></i> Saved Laser Layouts (Create once, reuse for Laser MOs)
+                    </div>
+                    <div class="filter-inputs" style="display: flex; align-items: center; gap: 10px;">
+                        <div class="search-box-wrap" style="min-width: 260px;">
+                            <i class="fa-solid fa-magnifying-glass"></i>
+                            <input type="text" id="laserLayoutSearchInput" placeholder="Search Layout, RM, Part..." oninput="renderLaserLayouts()">
+                        </div>
+                        <button class="btn btn-primary btn-sm" id="laserSubPageNewLayoutBtn" onclick="openCreateLaserLayoutModal()" style="background: #0284c7; border-color: #0369a1;">
+                            <i class="fa-solid fa-plus"></i> New Laser Layout
+                        </button>
+                    </div>
+                </section>
+
+                <section class="mo-table-container">
+                    <div class="mo-table-responsive">
+                        <table class="mo-table">
+                            <thead>
+                                <tr>
+                                    <th>Layout Name</th>
+                                    <th>RM Sheet</th>
+                                    <th>Type</th>
+                                    <th>Parts &amp; Qty / Sheet</th>
+                                    <th>Est. Yield / Sheet</th>
+                                    <th style="text-align: right;">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="laserLayoutsTableBody">
+                                <tr><td colspan="6" class="loading-cell">Loading Laser Layouts...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
             </div>
         </main>
 
@@ -1063,6 +1221,11 @@
                         <option value="RELEASED" selected>Released to ERP Only</option>
                         <option value="ALL">All MOs (Live)</option>
                         <option value="PENDING">Pending Approval Only</option>
+                    </select>
+                    <select id="summaryLayoutFilter" onchange="loadSummaryData()" style="height: 36px; border-radius: 6px; border: 1.5px solid #cbd5e1; font-size: 0.82rem; padding: 0 10px; background: #ffffff; color: #1e293b; font-weight: 600;">
+                        <option value="ALL" selected>All Layout Types</option>
+                        <option value="STANDARD">Standard Only</option>
+                        <option value="NON_STANDARD">Non-Standard Only</option>
                     </select>
                     <button type="button" class="btn btn-icon" onclick="loadSummaryData()" title="Refresh Live Summary" style="height: 36px; width: 36px; border-radius: 6px; border: 1.5px solid #cbd5e1; background: #fff; cursor: pointer;">
                         <i class="fa-solid fa-rotate"></i>
@@ -2084,6 +2247,27 @@
                         </div>
                     </div>
 
+                    <!-- Multi-Part Quantities Editor (supports 1st, 2nd, 3rd, 4th parts) -->
+                    <div id="resubmitMultiPartsBox" style="display: none; background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 8px; padding: 12px 14px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                            <span style="font-size: 0.82rem; font-weight: 700; color: #1e293b;">
+                                <i class="fa-solid fa-layer-group" style="color: #0284c7;"></i> Parts in this Material Order (Editable)
+                            </span>
+                            <small style="color: #64748b; font-size: 0.74rem;">Edit qty or part no for all parts</small>
+                        </div>
+                        <table class="mo-table" style="margin: 0; font-size: 0.8rem; background: #fff; border-radius: 6px; overflow: hidden;">
+                            <thead>
+                                <tr>
+                                    <th>Role</th>
+                                    <th>Part Number</th>
+                                    <th style="width: 110px;">Qty / Sheet</th>
+                                    <th style="width: 120px;">Target Qty (Nos)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="resubmitMultiPartsBody"></tbody>
+                        </table>
+                    </div>
+
                     <!-- Layout Description & Upload Revised CAD/PDF -->
                     <div class="form-group">
                         <label for="resubmitLayoutName">Cutting / Nesting Layout Description:</label>
@@ -2882,11 +3066,238 @@
         </div>
     </div>
 
+    <!-- Modal 1: Create Reusable Laser Layout (One-Time Setup) -->
+    <div class="mo-modal-backdrop" id="createLaserLayoutModal" style="display: none;">
+        <div class="mo-modal-dialog" style="max-width: 860px; max-height: 92vh; overflow-y: auto;">
+            <div class="mo-modal-header" style="background: #ffffff; border-bottom: 1px solid var(--border-color); padding: 16px 24px;">
+                <div>
+                    <h3 id="createLaserLayoutTitle" style="display: flex; align-items: center; gap: 8px; color: #0369a1;">
+                        <i class="fa-solid fa-layer-group" style="color: #0284c7;"></i> Create Laser Layout (One-Time Setup)
+                    </h3>
+                    <p style="margin-top: 3px; font-size: 0.82rem; color: #64748b;">
+                        Select RM Sheet &amp; Layout Name, add nested parts once, and reuse anytime when creating Laser MOs.
+                    </p>
+                </div>
+                <button type="button" class="btn-close-modal" onclick="closeCreateLaserLayoutModal()" style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #64748b;">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <form id="createLaserLayoutForm" onsubmit="submitLaserLayoutForm(event)">
+                <div class="mo-modal-body" style="padding: 18px 24px; display: flex; flex-direction: column; gap: 16px;">
+                    <div style="background: #f0f9ff; border: 1.5px solid #bae6fd; border-radius: 10px; padding: 14px 16px;">
+                        <div style="font-weight: 700; font-size: 0.86rem; color: #0369a1; margin-bottom: 10px; display: flex; align-items: center; gap: 6px;">
+                            <span style="background: #0284c7; color: #fff; width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 0.72rem;">1</span>
+                            Select RM Sheet &amp; Layout
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1.3fr 1fr 0.8fr; gap: 12px;">
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="laserRmSelect">RM Sheet <span style="color:#ef4444;">*</span></label>
+                                <select id="laserRmSelect" required onchange="onLaserRmChanged()" style="height: 38px; width: 100%; border-radius: 6px; border: 1.5px solid #cbd5e1; padding: 0 10px; background: #fff; font-weight: 600;">
+                                    <option value="">-- Select RM Sheet --</option>
+                                </select>
+                                <small id="laserRmInfoHint" style="color: #64748b; font-size: 0.74rem;"></small>
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="laserLayoutName">Layout / Nesting Name <span style="color:#ef4444;">*</span></label>
+                                <input type="text" id="laserLayoutName" required placeholder="e.g. LASER-NEST-01" style="height: 38px;">
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="laserLayoutType">Layout Type</label>
+                                <select id="laserLayoutType" style="height: 38px; width: 100%; border-radius: 6px; border: 1.5px solid #cbd5e1; padding: 0 8px; background: #fff; font-weight: 600;">
+                                    <option value="true">Standard Layout</option>
+                                    <option value="false">Non-Standard Layout</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div style="margin-top: 10px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                            <label for="laserLayoutDocInput" style="font-size: 0.78rem; font-weight: 600; color: #475569; margin: 0;">Attach Nesting / Layout Image (Optional):</label>
+                            <input type="file" id="laserLayoutDocInput" accept="image/*,.pdf" onchange="handleLaserLayoutDocUpload(this)" style="font-size: 0.78rem;">
+                            <span id="laserLayoutDocStatus" style="font-size: 0.75rem; color: #059669; font-weight: 600;"></span>
+                        </div>
+                    </div>
+
+                    <div style="background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 10px; padding: 14px 16px;">
+                        <div style="font-weight: 700; font-size: 0.86rem; color: #1e293b; margin-bottom: 10px; display: flex; align-items: center; gap: 6px;">
+                            <span style="background: #0284c7; color: #fff; width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 0.72rem;">2</span>
+                            Add Parts for this RM &amp; Layout
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1.6fr 0.7fr 0.7fr auto; gap: 10px; align-items: end;">
+                            <div class="form-group" style="margin-bottom: 0; position: relative;">
+                                <label for="laserPartSearchInput">Part Number</label>
+                                <input type="text" id="laserPartSearchInput" placeholder="Search part number..." oninput="searchLaserParts(this.value)" autocomplete="off" style="height: 38px; font-weight: 600;">
+                                <div id="laserPartDropdown" style="display: none; position: absolute; top: 100%; left: 0; right: 0; background: #fff; border: 1.5px solid #cbd5e1; border-radius: 8px; max-height: 220px; overflow-y: auto; z-index: 50; box-shadow: 0 10px 25px rgba(15,23,42,0.12);"></div>
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="laserPartQtyPerSheet">Qty / Sheet</label>
+                                <input type="number" id="laserPartQtyPerSheet" min="1" step="1" value="1" style="height: 38px; text-align: center; font-weight: 700;">
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="laserPartUnitWeight">Part Wt (kg)</label>
+                                <input type="number" id="laserPartUnitWeight" min="0" step="0.001" value="0" style="height: 38px; text-align: center; font-weight: 600;">
+                            </div>
+                            <button type="button" class="btn btn-primary" onclick="addPartToLaserLayout()" style="height: 38px; background: #0284c7; border-color: #0369a1; white-space: nowrap;">
+                                <i class="fa-solid fa-plus"></i> Add Part
+                            </button>
+                        </div>
+                        <small id="laserSelectedPartHint" style="display: block; margin-top: 6px; color: #64748b; font-size: 0.75rem;"></small>
+
+                        <div style="margin-top: 12px; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; background: #fff;">
+                            <table class="mo-table" style="margin: 0; font-size: 0.82rem;">
+                                <thead>
+                                    <tr>
+                                        <th>Part No</th>
+                                        <th>Size (mm)</th>
+                                        <th>Part Wt</th>
+                                        <th>Qty / Sheet</th>
+                                        <th style="text-align: right;">Remove</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="laserAddedPartsBody">
+                                    <tr><td colspan="5" class="loading-cell" style="padding: 16px;">No parts added yet. Search and add parts above.</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mo-modal-footer" style="padding: 14px 24px; border-top: 1px solid var(--border-color); display: flex; justify-content: flex-end; gap: 10px; background: #fafafa;">
+                    <button type="button" class="btn btn-secondary" onclick="closeCreateLaserLayoutModal()">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="submitLaserLayoutBtn" style="background: #0284c7; border-color: #0369a1; color: #fff; font-weight: 700;">
+                        <i class="fa-solid fa-floppy-disk"></i> Save Laser Layout
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal 2: Create Laser MO (Reuses Saved Laser Layout) -->
+    <div class="mo-modal-backdrop" id="createLaserMoModal" style="display: none;">
+        <div class="mo-modal-dialog" style="max-width: 780px; max-height: 92vh; overflow-y: auto;">
+            <div class="mo-modal-header" style="background: #ffffff; border-bottom: 1px solid var(--border-color); padding: 16px 24px;">
+                <div>
+                    <h3 style="display: flex; align-items: center; gap: 8px; color: #9a3412;">
+                        <i class="fa-solid fa-bolt" style="color: #ea580c;"></i> Create Laser Material Order
+                    </h3>
+                    <p style="margin-top: 3px; font-size: 0.82rem; color: #64748b;">
+                        Select a saved Laser Layout, enter No. of RM Sheets, and submit Laser MO.
+                    </p>
+                </div>
+                <button type="button" class="btn-close-modal" onclick="closeCreateLaserMoModal()" style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #64748b;">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <form id="createLaserMoForm" onsubmit="submitLaserMoForm(event)">
+                <div class="mo-modal-body" style="padding: 18px 24px; display: flex; flex-direction: column; gap: 16px;">
+                    <div style="background: #fff7ed; border: 1.5px solid #fed7aa; border-radius: 10px; padding: 14px 16px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                            <label for="laserSavedLayoutSelect" style="font-weight: 700; color: #9a3412; margin: 0;">Select Saved Laser Layout <span style="color:#ef4444;">*</span></label>
+                            <button type="button" class="btn btn-ghost btn-sm" onclick="closeCreateLaserMoModal(); openCreateLaserLayoutModal();" style="font-size: 0.76rem; color: #0284c7; font-weight: 700;">
+                                <i class="fa-solid fa-plus"></i> Create New Layout
+                            </button>
+                        </div>
+                        <select id="laserSavedLayoutSelect" required onchange="onSavedLaserLayoutSelected()" style="height: 40px; width: 100%; border-radius: 6px; border: 1.5px solid #fdba74; padding: 0 10px; background: #fff; font-weight: 600;">
+                            <option value="">-- Select Saved Laser Layout --</option>
+                        </select>
+                        <small id="laserSelectedLayoutRmHint" style="display: block; margin-top: 6px; color: #475569; font-size: 0.78rem; font-weight: 600;"></small>
+                        <div id="laserMoLayoutImageWrap" style="display: none; margin-top: 10px; background: #ffffff; border: 1px solid #fed7aa; border-radius: 8px; padding: 8px; text-align: center;">
+                            <div style="font-size: 0.72rem; font-weight: 700; color: #9a3412; text-align: left; margin-bottom: 6px;">
+                                <i class="fa-solid fa-image"></i> Attached Layout / Nesting Image <span id="laserMoLayoutImageName" style="color:#64748b; font-weight:500;"></span>
+                            </div>
+                            <img id="laserMoLayoutImagePreview" src="" alt="Layout Preview" style="max-width: 100%; max-height: 220px; border-radius: 6px; object-fit: contain;">
+                        </div>
+                    </div>
+
+                    <!-- 4 KPI Cards (Separate 4-card set for each part in the layout) -->
+                    <div id="laserMoKpiSection" style="display: none; flex-direction: column; gap: 10px;">
+                        <div style="font-size: 0.75rem; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.4px;">
+                            <i class="fa-solid fa-chart-simple" style="color: #7c3aed;"></i> Demand &amp; Stock Overview (Per Part)
+                        </div>
+                        <div id="laserMoKpiCardsContainer" style="display: flex; flex-direction: column; gap: 10px;"></div>
+                    </div>
+
+                    <div style="border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; background: #fff;">
+                        <table class="mo-table" style="margin: 0; font-size: 0.82rem;">
+                            <thead>
+                                <tr>
+                                    <th>Part No</th>
+                                    <th>Size (mm)</th>
+                                    <th>Part Wt</th>
+                                    <th>Qty / Sheet</th>
+                                    <th>Total Qty</th>
+                                </tr>
+                            </thead>
+                            <tbody id="laserMoPreviewPartsBody">
+                                <tr><td colspan="5" class="loading-cell" style="padding: 16px;">Select a Laser Layout above to view its parts.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 0.8fr 1.4fr; gap: 14px; align-items: start;">
+                        <div class="form-group" style="margin-bottom: 0;">
+                            <label for="laserSheetsRequired">No. of RM Sheets <span style="color:#ef4444;">*</span></label>
+                            <input type="number" id="laserSheetsRequired" min="1" step="1" value="1" required oninput="recalcLaserSummary()" style="height: 40px; font-weight: 700; font-size: 1rem; text-align: center;">
+                        </div>
+                        <div style="background: #f0fdf4; border: 1.5px solid #bbf7d0; border-radius: 8px; padding: 10px 14px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center;">
+                            <div>
+                                <div style="font-size: 0.7rem; color: #475569; font-weight: 600;">TOTAL PARTS</div>
+                                <strong id="laserPreviewTotalQty" style="font-size: 0.98rem; color: #0f172a;">0 Nos</strong>
+                            </div>
+                            <div>
+                                <div style="font-size: 0.7rem; color: #475569; font-weight: 600;">EST. YIELD %</div>
+                                <strong id="laserPreviewYield" style="font-size: 0.98rem; color: #059669;">0.0%</strong>
+                            </div>
+                            <div>
+                                <div style="font-size: 0.7rem; color: #475569; font-weight: 600;">SKELETON WT</div>
+                                <strong id="laserPreviewScrap" style="font-size: 0.98rem; color: #b45309;">0.00 kg</strong>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-group" style="margin-bottom: 0;">
+                        <label for="laserMoNotes">Remarks / Notes (Optional)</label>
+                        <input type="text" id="laserMoNotes" placeholder="Any cutting instructions or notes..." style="height: 38px;">
+                    </div>
+                </div>
+
+                <div class="mo-modal-footer" style="padding: 14px 24px; border-top: 1px solid var(--border-color); display: flex; justify-content: flex-end; gap: 10px; background: #fafafa;">
+                    <button type="button" class="btn btn-secondary" onclick="closeCreateLaserMoModal()">Cancel</button>
+                    <button type="submit" class="btn btn-primary" id="submitLaserMoBtn" style="background: #ea580c; border-color: #c2410c; color: #fff; font-weight: 700;">
+                        <i class="fa-solid fa-paper-plane"></i> Create &amp; Submit Laser MO
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal: Review / Approve Laser MO -->
+    <div class="mo-modal-backdrop" id="reviewLaserMoModal" style="display: none;">
+        <div class="mo-modal-dialog" style="max-width: 780px; max-height: 92vh; overflow-y: auto;">
+            <div class="mo-modal-header" style="background: #ffffff; border-bottom: 1px solid var(--border-color); padding: 16px 24px;">
+                <div>
+                    <h3 id="reviewLaserTitle" style="display: flex; align-items: center; gap: 8px; color: #9a3412;">
+                        <i class="fa-solid fa-bolt" style="color: #ea580c;"></i> Laser MO Details
+                    </h3>
+                    <p id="reviewLaserSubtitle" style="margin-top: 3px; font-size: 0.82rem; color: #64748b;"></p>
+                </div>
+                <button type="button" class="btn-close-modal" onclick="closeLaserReviewModal()" style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #64748b;">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div class="mo-modal-body" id="reviewLaserBody" style="padding: 18px 24px; display: flex; flex-direction: column; gap: 14px;">
+            </div>
+            <div class="mo-modal-footer" id="reviewLaserFooter" style="padding: 14px 24px; border-top: 1px solid var(--border-color); display: flex; justify-content: flex-end; gap: 10px; background: #fafafa;">
+                <button type="button" class="btn btn-secondary" onclick="closeLaserReviewModal()">Close</button>
+            </div>
+        </div>
+    </div>
+
     <!-- PDF Generation Libraries (jsPDF + AutoTable) -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
     <!-- Scripts -->
-    <script src="/static/mo_app.js?v=199"></script>
+    <script src="/static/mo_app.js?v=212"></script>
     <script src="/static/mo_chat_widget.js?v=3"></script>
 </body>
 

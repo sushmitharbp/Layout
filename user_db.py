@@ -51,6 +51,15 @@ DEFAULT_USERS = [
     {
         "company_id": "PEPIPL",
         "branch_code": "PEPIPL",
+        "department": "laser",
+        "username": "laser",
+        "password_hash": "laser123",
+        "display_name": "Laser Production Floor",
+        "is_active": True
+    },
+    {
+        "company_id": "PEPIPL",
+        "branch_code": "PEPIPL",
         "department": "erp",
         "username": "erp",
         "password_hash": "erp123",
@@ -82,6 +91,15 @@ DEFAULT_USERS = [
         "username": "purchase",
         "password_hash": "purchase123",
         "display_name": "Purchase Team (Unit 2)",
+        "is_active": True
+    },
+    {
+        "company_id": "PEI2",
+        "branch_code": "PEI2",
+        "department": "laser",
+        "username": "laser",
+        "password_hash": "laser123",
+        "display_name": "Laser Production Floor (Unit 2)",
         "is_active": True
     },
     {
@@ -156,6 +174,11 @@ def get_user(company_id, department):
     # 2. Fallback to local store
     users = _load_local_users()
     for u in users:
+        if u.get("company_id", "").upper() == comp and u.get("department", "").lower() == dept:
+            return u
+
+    # 3. Fallback to DEFAULT_USERS (ensures newly added departments like 'laser' work immediately)
+    for u in DEFAULT_USERS:
         if u.get("company_id", "").upper() == comp and u.get("department", "").lower() == dept:
             return u
 

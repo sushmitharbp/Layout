@@ -138,6 +138,16 @@ DEPARTMENT_CREDENTIALS = {
         "role": "shearing",
         "desc": "Create Manufacturing Orders, select cutting layouts, verify stock constraints, and route for approvals."
     },
+    "laser": {
+        "username": "laser",
+        "password": "laser123",
+        "name": "Laser (Production) Team",
+        "title": "Laser Cutting Workspace",
+        "badge": "Laser Floor",
+        "icon": "fa-bolt",
+        "role": "laser",
+        "desc": "Add parts by RM sheet and nesting layout, create Laser MOs without OptiCutter, and route to Purchase & ERP."
+    },
     "krysalis": {
         "username": "krysalis",
         "password": "krysalis123",
@@ -208,6 +218,10 @@ CLIENT_COMPANIES = {
         "departments": {
             "shearing": {
                 **DEPARTMENT_CREDENTIALS["shearing"],
+                "password": "demo123"
+            },
+            "laser": {
+                **DEPARTMENT_CREDENTIALS["laser"],
                 "password": "demo123"
             },
             "krysalis": {
@@ -454,7 +468,13 @@ def search_parts():
         except Exception as e:
             print("clean_db.search_parts error:", e)
 
-    # 2. Complement with engineering CAD layouts from PARTS & ALL_RECORDS (supports alphanumeric & formatted variants)
+    # 2. Complement with engineering CAD layouts from PARTS & ALL_RECORDS (PEPIPL only; PEI2 uses Supabase parts)
+    req_cid = (request.args.get("company_id") or request.args.get("branch") or session.get("company_id") or "PEPIPL").strip().upper()
+    if req_cid == "PEPI2":
+        req_cid = "PEI2"
+    if req_cid == "PEI2":
+        return jsonify(results)
+
     q_norm = normalize_key(q)
     q_clean = re.sub(r'[^A-Z0-9]', '', q.upper())
     q_variants = {q_norm, q_clean}
@@ -541,14 +561,6 @@ def get_layout_records_for(part_name):
         pk_canonical = re.sub(r'ITEM0*(\d+)', r'ITEM\1', pk)
         if nq_canonical == pk_canonical or nq == pk:
             return p_data.get("records", [])
-            
-    # Also check base part match if exact item not found
-    base = part_name.split("-")[0].strip() if "-" in part_name else part_name[:8]
-    base_clean = re.sub(r'[^a-zA-Z0-9]', '', base).upper()
-    for p_no, p_data in PARTS.items():
-        pk = re.sub(r'[^a-zA-Z0-9]', '', str(p_no)).upper()
-        if pk.startswith(base_clean) and p_data.get("records"):
-            return p_data.get("records", [])
 
     return []
 
@@ -579,14 +591,20 @@ def get_part_details(part_no):
     branch = request.args.get("branch") or company_id
 
     # 1. Prioritize clean 7-table Supabase DB
+    cid_norm = str(company_id).strip().upper()
+    if cid_norm == "PEPI2":
+        cid_norm = "PEI2"
     try:
-        db_part = clean_db.get_part(part_clean, company_id=company_id)
+        db_part = clean_db.get_part(part_clean, company_id=cid_norm)
         if not db_part:
             clean_alnum = re.sub(r'[^A-Z0-9]', '', part_clean.upper())
             if clean_alnum:
-                cands = clean_db.search_parts(clean_alnum, limit=5, company_id=company_id)
-                if cands:
-                    db_part = cands[0]
+                cands = clean_db.search_parts(clean_alnum, limit=10, company_id=cid_norm) or []
+                for cand in cands:
+                    cand_alnum = re.sub(r'[^A-Z0-9]', '', str(cand.get("part_no") or "").upper())
+                    if cand_alnum == clean_alnum:
+                        db_part = cand
+                        break
 
         if db_part:
             target_part_no = db_part.get("part_no") or part_clean
@@ -612,9 +630,9 @@ def get_part_details(part_no):
                 except Exception as e:
                     pass
             
-            # Check if this part has engineering CAD layout records in layout_records / PARTS
+            # Check if this part has engineering CAD layout records in layout_records / PARTS (PEPIPL only)
             records = []
-            layout_recs = get_layout_records_for(part_clean) or get_layout_records_for(target_part_no)
+            layout_recs = [] if cid_norm == "PEI2" else (get_layout_records_for(part_clean) or get_layout_records_for(target_part_no))
             for lr in layout_recs:
                 lr_copy = dict(lr)
                 # Match available stock from matching_rms if available
@@ -1797,6 +1815,7 @@ def get_mo_summary():
     if company_id == "PEPI2":
         company_id = "PEI2"
     status_filter = (request.args.get("status") or "RELEASED").strip().upper()
+    layout_type = (request.args.get("layout_type") or "ALL").strip().upper()
     q = (request.args.get("q") or "").strip().lower()
     date_from = (request.args.get("date_from") or "").strip()[:10]
     date_to = (request.args.get("date_to") or "").strip()[:10]
@@ -1928,6 +1947,11 @@ def get_mo_summary():
         if status_filter == "RELEASED" and not is_released:
             continue
         if status_filter == "PENDING" and is_released:
+            continue
+        is_std_mo = (mo.get("is_standard_layout") is not False and str(mo.get("is_standard_layout")).lower() != "false")
+        if layout_type == "STANDARD" and not is_std_mo:
+            continue
+        if layout_type == "NON_STANDARD" and is_std_mo:
             continue
 
         mo_date = str(mo.get("date") or str(mo.get("created_at") or "")[:10])[:10]
@@ -3137,13 +3161,54 @@ def produce_part_from_endbit_endpoint(endbit_id):
 
 @app.route("/api/parts/search-blank")
 def search_parts_blank():
-    """Search master parts with cut blank dimensions (T*L*W) for fit check in end bit recovery"""
+    """Search master parts with cut blank dimensions (T*L*W) for fit check in end bit recovery & Laser layouts"""
     q = (request.args.get("q") or request.args.get("query") or "").strip()
     if not q:
         return jsonify([])
-    q_norm = normalize_key(q)
+    company_id = (request.args.get("company_id") or request.args.get("branch") or session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
+
     results = []
     seen = set()
+
+    # 1. Prioritize live Supabase public.parts (scoped by company_id, includes all Unit 1, Unit 2 & newly added parts)
+    if clean_db.SUPABASE_URL and clean_db.SUPABASE_KEY:
+        try:
+            db_parts = clean_db.search_parts(query=q, limit=25, company_id=company_id) or []
+            for p in db_parts:
+                p_no = (p.get("part_no") or "").strip()
+                if not p_no or p_no in seen:
+                    continue
+                seen.add(p_no)
+                b_thick = float(p.get("thickness") or 0)
+                b_len = float(p.get("length") or 0)
+                b_wid = float(p.get("width") or 0)
+                wt = float(p.get("weight") or 0)
+                if wt <= 0 and b_thick > 0 and b_len > 0 and b_wid > 0:
+                    wt = round((b_thick * b_len * b_wid * 7.85) / 1000000.0, 3)
+                results.append({
+                    "part_no": p_no,
+                    "base_part": p_no.split("_")[0].split(" - ")[0],
+                    "part_desc": p.get("part_desc") or "",
+                    "cut_blank": f"{b_len}*{b_wid}*{b_thick}" if (b_len and b_wid and b_thick) else "",
+                    "thickness": b_thick,
+                    "length": b_len,
+                    "width": b_wid,
+                    "blank_length": b_len,
+                    "blank_width": b_wid,
+                    "grade": (p.get("grade") or "").strip().upper(),
+                    "offtake": p.get("offtake") or 1,
+                    "weight": wt,
+                    "blank_weight": wt
+                })
+        except Exception as e:
+            print("search_parts_blank supabase error:", e)
+
+    if company_id == "PEI2":
+        return jsonify(results[:25])
+
+    q_norm = normalize_key(q)
     for p_no in PARTS:
         if q_norm in normalize_key(p_no):
             if p_no not in seen:
@@ -3545,6 +3610,140 @@ def erp_get_stock_details():
         "total_onhand_stock": total_onhand,
         "items": items
     })
+
+
+# ==========================================
+# LASER MO API ENDPOINTS (SEPARATE FROM SHEARING)
+# ==========================================
+
+@app.route("/api/laser/layouts", methods=["GET"])
+def list_laser_layouts_endpoint():
+    company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
+    return jsonify(MO_ENGINE.list_laser_layouts(company_id=company_id))
+
+
+@app.route("/api/laser/layouts/create", methods=["POST"])
+def create_laser_layout_endpoint():
+    body = request.json or {}
+    role = (session.get("role") or "").strip().lower()
+    if role not in ("laser", "erp"):
+        return jsonify({"error": "Unauthorized: Only Laser Team can create Laser Layouts."}), 403
+    if not body.get("company_id"):
+        body["company_id"] = session.get("company_id") or "PEPIPL"
+    if not body.get("branch_code"):
+        body["branch_code"] = session.get("branch_code") or body["company_id"]
+    rec, err = MO_ENGINE.create_laser_layout(body, created_by_role=role)
+    if err:
+        return jsonify({"error": err}), 400
+    return jsonify(rec), 201
+
+
+@app.route("/api/laser/layouts/<layout_id>/update", methods=["POST"])
+def update_laser_layout_endpoint(layout_id):
+    body = request.json or {}
+    role = (session.get("role") or "").strip().lower()
+    rec, err = MO_ENGINE.update_laser_layout(layout_id, body, role=role)
+    if err:
+        return jsonify({"error": err}), 400
+    return jsonify(rec)
+
+
+@app.route("/api/laser/layouts/<layout_id>/delete", methods=["POST", "DELETE"])
+def delete_laser_layout_endpoint(layout_id):
+    role = (session.get("role") or "").strip().lower()
+    ok, err = MO_ENGINE.delete_laser_layout(layout_id, role=role)
+    if not ok:
+        return jsonify({"error": err}), 400
+    return jsonify({"success": True})
+
+
+@app.route("/api/laser/stats", methods=["GET"])
+def get_laser_stats_endpoint():
+    company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
+    return jsonify(MO_ENGINE.get_laser_stats(company_id=company_id))
+
+
+@app.route("/api/laser/list", methods=["GET"])
+def list_laser_mos_endpoint():
+    role = request.args.get("role")
+    stage = request.args.get("stage")
+    status = request.args.get("status")
+    company_id = (request.args.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if company_id == "PEPI2":
+        company_id = "PEI2"
+    return jsonify(MO_ENGINE.list_laser_mos(role=role, stage=stage, status=status, company_id=company_id))
+
+
+@app.route("/api/laser/<mo_number>", methods=["GET"])
+def get_laser_mo_endpoint(mo_number):
+    mo = MO_ENGINE.get_laser_mo(mo_number)
+    if not mo:
+        return jsonify({"error": "Laser MO not found"}), 404
+    return jsonify(mo)
+
+
+@app.route("/api/laser/create", methods=["POST"])
+def create_laser_mo_endpoint():
+    body = request.json or {}
+    role = (session.get("role") or "").strip().lower()
+    if role not in ("laser", "erp"):
+        return jsonify({"error": "Unauthorized: Only Laser Team can create Laser MOs."}), 403
+    if not body.get("company_id"):
+        body["company_id"] = session.get("company_id") or "PEPIPL"
+    if not body.get("branch_code"):
+        body["branch_code"] = session.get("branch_code") or body["company_id"]
+    mo, err = MO_ENGINE.create_laser_mo(body, created_by_role=role)
+    if err:
+        return jsonify({"error": err}), 400
+    return jsonify(mo), 201
+
+
+@app.route("/api/laser/<mo_number>/approve", methods=["POST"])
+def approve_laser_mo_endpoint(mo_number):
+    body = request.json or {}
+    role = (session.get("role") or "").strip().lower()
+    remarks = body.get("remarks", "Approved")
+    erp_mo_number = body.get("erp_mo_number")
+    mo, err = MO_ENGINE.approve_laser_mo(mo_number, role=role, remarks=remarks, erp_mo_number=erp_mo_number)
+    if err:
+        return jsonify({"error": err}), 400
+    return jsonify(mo)
+
+
+@app.route("/api/laser/<mo_number>/reject", methods=["POST"])
+def reject_laser_mo_endpoint(mo_number):
+    body = request.json or {}
+    role = (session.get("role") or "").strip().lower()
+    reason = body.get("reason", "")
+    mo, err = MO_ENGINE.reject_laser_mo(mo_number, role=role, reason=reason)
+    if err:
+        return jsonify({"error": err}), 400
+    return jsonify(mo)
+
+
+@app.route("/api/laser/<mo_number>/resubmit", methods=["POST"])
+def resubmit_laser_mo_endpoint(mo_number):
+    body = request.json or {}
+    role = (session.get("role") or "").strip().lower()
+    mo, err = MO_ENGINE.resubmit_laser_mo(mo_number, form_data=body, role=role)
+    if err:
+        return jsonify({"error": err}), 400
+    return jsonify(mo)
+
+
+@app.route("/api/laser/<mo_number>/cancel", methods=["POST"])
+def cancel_laser_mo_endpoint(mo_number):
+    body = request.json or {}
+    role = (session.get("role") or "").strip().lower()
+    reason = body.get("reason", "")
+    mo, err = MO_ENGINE.cancel_laser_mo(mo_number, role=role, reason=reason)
+    if err:
+        return jsonify({"error": err}), 400
+    return jsonify(mo)
 
 
 if __name__ == "__main__":
