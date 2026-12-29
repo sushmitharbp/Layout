@@ -3771,12 +3771,9 @@ else:
     import threading
     def _warm_tara_stock_on_boot():
         try:
-            time.sleep(1.0)
+            time.sleep(2.5)
             from tara_erp_client import tara_erp_client
-            from fg_reorder_service import fg_reorder_service
             tara_erp_client.fetch_stock_details()
-            fg_reorder_service.get_fg_ryg_data()
-            MO_ENGINE.list_mos(company_id="ALL")
         except Exception:
             pass
     threading.Thread(target=_warm_tara_stock_on_boot, daemon=True).start()

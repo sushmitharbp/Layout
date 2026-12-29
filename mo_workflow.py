@@ -918,7 +918,7 @@ class MOWorkflowEngine:
                 all_mos = self._cached_mos
             elif age < self._cache_ttl and self.use_supabase:
                 try:
-                    sig_res = self.session.get(
+                    sig_res = requests.get(
                         f"{SUPABASE_URL}/rest/v1/app_mo?select=id,updated_at&order=updated_at.desc.nullslast&limit=1",
                         headers=self._get_supabase_headers(),
                         timeout=3
@@ -933,9 +933,10 @@ class MOWorkflowEngine:
                     all_mos = self._cached_mos
 
         if all_mos is None:
-            with self._mos_lock:
+            acquired = self._mos_lock.acquire(timeout=10)
+            try:
                 now2 = time.time()
-                if self._cached_mos is not None and (now2 - self._cache_time) < 5.0:
+                if self._cached_mos is not None and (now2 - self._cache_time) < 10.0:
                     all_mos = self._cached_mos
                 else:
                     all_mos = []
@@ -947,10 +948,10 @@ class MOWorkflowEngine:
                             page_size = 200
                             offset = 0
                             while True:
-                                res = self.session.get(
+                                res = requests.get(
                                     f"{SUPABASE_URL}/rest/v1/app_mo?select={light_cols}&order=id.desc&limit={page_size}&offset={offset}",
                                     headers=self._get_supabase_headers(),
-                                    timeout=15
+                                    timeout=6
                                 )
                                 if res.status_code == 200:
                                     batch = res.json() or []
@@ -964,10 +965,10 @@ class MOWorkflowEngine:
                                     break
                             # Attach erp_mo_number from lightweight erp_mo_reports (reference_no -> mo_doc_no)
                             try:
-                                r_erp = self.session.get(
+                                r_erp = requests.get(
                                     f"{SUPABASE_URL}/rest/v1/erp_mo_reports?select=reference_no,mo_doc_no&order=id.desc&limit=500",
                                     headers=self._get_supabase_headers(),
-                                    timeout=8
+                                    timeout=4
                                 )
                                 if r_erp.status_code == 200:
                                     erp_map = {}
@@ -987,7 +988,7 @@ class MOWorkflowEngine:
 
                     # Supabase PostgreSQL is the primary database. Fall back to local backup only if Supabase is offline
                     if not fetched_from_supabase:
-                        all_mos = self._load_local()
+                        all_mos = self._cached_mos if self._cached_mos is not None else self._load_local()
 
                     for m in all_mos:
                         self._normalize_mo(m)
@@ -1009,6 +1010,9 @@ class MOWorkflowEngine:
                         if all_mos:
                             latest = max(all_mos, key=lambda x: str(x.get("updated_at") or ""))
                             self._cached_sig = (latest.get("id"), latest.get("updated_at"))
+            finally:
+                if acquired:
+                    self._mos_lock.release()
 
         mos = all_mos
         if company_id:
