@@ -10660,21 +10660,52 @@ function renderOptMultiPartBadges(partsList, summaryList = null) {
         });
     }
 
+    // In-place update when the same batch of parts is already rendered (prevents losing focus on +/- or typing)
+    const existingCards = container.querySelectorAll(".opt-multi-part-card");
+    if (existingCards.length === partsList.length && partsList.every((p, idx) => existingCards[idx]?.dataset?.partNo === String(p.part_no || ""))) {
+        partsList.forEach((p, idx) => {
+            const sumItem = summaryMap[idx];
+            const placed = sumItem ? sumItem.placed_qty : (partsList.length === 1 && currentCutOptResult ? (currentCutOptResult.total_blanks ?? p.qty) : p.qty);
+            const isFull = placed >= p.qty;
+            const qtyInput = document.getElementById(`optPartQtyInput_${idx}`);
+            if (qtyInput && document.activeElement !== qtyInput) {
+                qtyInput.value = p.qty;
+            }
+            const badgeEl = document.getElementById(`optPartPlacedBadge_${idx}`);
+            if (badgeEl) {
+                badgeEl.textContent = sumItem ? `${placed}/${p.qty} Placed` : `${p.qty} Nos`;
+                badgeEl.style.background = isFull ? "#f0fdf4" : "#fffbeb";
+                badgeEl.style.color = isFull ? "#15803d" : "#b45309";
+                badgeEl.style.borderColor = isFull ? "#86efac" : "#fde68a";
+            }
+        });
+        return;
+    }
+
     container.innerHTML = partsList.map((p, idx) => {
         const col = colorPalette[idx % colorPalette.length];
         const sumItem = summaryMap[idx];
-        const placed = sumItem ? sumItem.placed_qty : p.qty;
+        const placed = sumItem ? sumItem.placed_qty : (partsList.length === 1 && currentCutOptResult ? (currentCutOptResult.total_blanks ?? p.qty) : p.qty);
         const isFull = placed >= p.qty;
 
         return `
-            <div style="background: #f8fafc; border: 1.5px solid ${col.border}; border-left: 6px solid ${col.bg}; border-radius: 6px; padding: 6px 12px; display: flex; align-items: center; gap: 10px; box-shadow: 0 1px 2px rgba(0,0,0,0.04);">
-                <div style="display: flex; flex-direction: column;">
-                    <span style="font-size: 0.74rem; font-weight: 700; color: #475569;">Qty:</span>
-                    <input type="number" min="1" step="1" value="${p.qty}" 
-                           style="width: 56px; padding: 2px 4px; font-size: 0.8rem; font-weight: 700; border: 1px solid #cbd5e1; border-radius: 4px; text-align: center; background: #fff;"
-                           onchange="updateOptMultiPartQty(${idx}, this.value)">
+            <div class="opt-multi-part-card" data-part-no="${escapeHtml(String(p.part_no || ''))}" style="background: #f8fafc; border: 1.5px solid ${col.border}; border-left: 6px solid ${col.bg}; border-radius: 6px; padding: 6px 12px; display: flex; align-items: center; gap: 10px; box-shadow: 0 1px 2px rgba(0,0,0,0.04);">
+                <div style="display: flex; flex-direction: column; min-width: 110px;">
+                    <strong style="font-size: 0.78rem; color: #0f172a; line-height: 1.2;">${escapeHtml(p.part_no || `Part ${idx + 1}`)}</strong>
+                    <span style="font-size: 0.7rem; color: #64748b; font-weight: 600;">${Math.round(p.length || 0)} &times; ${Math.round(p.width || 0)} mm</span>
                 </div>
-                <div style="font-size: 0.74rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; ${isFull ? 'background: #f0fdf4; color: #15803d; border: 1px solid #86efac;' : 'background: #fffbeb; color: #b45309; border: 1px solid #fde68a;'}">
+                <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 2px;">
+                    <span style="font-size: 0.7rem; font-weight: 700; color: #475569;">Qty:</span>
+                    <div style="display: inline-flex; align-items: center; gap: 3px;">
+                        <button type="button" onclick="stepOptMultiPartQty(${idx}, -1)" title="Decrease Qty" style="width: 22px; height: 24px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; color: #334155; font-weight: 800; cursor: pointer; line-height: 1;">&minus;</button>
+                        <input id="optPartQtyInput_${idx}" type="number" min="1" step="1" value="${p.qty}"
+                               style="width: 52px; height: 24px; padding: 2px 4px; font-size: 0.8rem; font-weight: 700; border: 1px solid #cbd5e1; border-radius: 4px; text-align: center; background: #fff;"
+                               oninput="updateOptMultiPartQty(${idx}, this.value)"
+                               onchange="updateOptMultiPartQty(${idx}, this.value)">
+                        <button type="button" onclick="stepOptMultiPartQty(${idx}, 1)" title="Increase Qty" style="width: 22px; height: 24px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; color: #334155; font-weight: 800; cursor: pointer; line-height: 1;">+</button>
+                    </div>
+                </div>
+                <div id="optPartPlacedBadge_${idx}" style="font-size: 0.74rem; font-weight: 700; border-radius: 4px; padding: 2px 7px; border: 1px solid ${isFull ? '#86efac' : '#fde68a'}; background: ${isFull ? '#f0fdf4' : '#fffbeb'}; color: ${isFull ? '#15803d' : '#b45309'}; white-space: nowrap;">
                     ${sumItem ? `${placed}/${p.qty} Placed` : `${p.qty} Nos`}
                 </div>
             </div>
@@ -10683,18 +10714,32 @@ function renderOptMultiPartBadges(partsList, summaryList = null) {
 }
 
 /**
+ * Steps quantity up/down for a part in the optimizer modal
+ */
+function stepOptMultiPartQty(idx, delta) {
+    if (!currentCutOptPartsList || !currentCutOptPartsList[idx]) return;
+    const cur = parseInt(currentCutOptPartsList[idx].qty, 10) || 1;
+    const next = Math.max(1, cur + delta);
+    const input = document.getElementById(`optPartQtyInput_${idx}`);
+    if (input) input.value = next;
+    updateOptMultiPartQty(idx, next);
+}
+
+/**
  * Handles quantity update for a part in the optimizer modal (debounced for fast response)
  */
 let optQtyDebounceTimer = null;
 function updateOptMultiPartQty(idx, val) {
     if (!currentCutOptPartsList || !currentCutOptPartsList[idx]) return;
-    const q = Math.max(1, parseInt(val) || 1);
+    const q = Math.max(1, parseInt(val, 10) || 1);
     currentCutOptPartsList[idx].qty = q;
     clearTimeout(optQtyDebounceTimer);
     optQtyDebounceTimer = setTimeout(() => {
         run2DCutOptimization();
-    }, 200);
+    }, 180);
 }
+window.stepOptMultiPartQty = stepOptMultiPartQty;
+window.updateOptMultiPartQty = updateOptMultiPartQty;
 
 /**
  * Opens 2D Cut Optimizer for End Bit MO View

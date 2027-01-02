@@ -1703,7 +1703,11 @@ def create_endbit_mo(data, company_id=None):
     _MRP_CACHE.clear()
     
     eb_mo_no = data.get("eb_mo_no") or f"EB-MO-{int(datetime.now().timestamp()) % 10000:04d}"
-    endbit_id = data.get("endbit_id")
+    raw_eb_id = data.get("endbit_id")
+    try:
+        endbit_id = int(raw_eb_id) if raw_eb_id is not None and str(raw_eb_id).strip().isdigit() else None
+    except (ValueError, TypeError):
+        endbit_id = None
     no_of_eb_sheets = float(data.get("no_of_eb_sheets") or 0)
     row_id = data.get("id") or get_next_id("endbit_mo")
     c_id = data.get("company_id") or company_id or "PEI2"

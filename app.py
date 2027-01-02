@@ -2349,22 +2349,10 @@ def create_mo():
 
         # Handle uploaded document file for non-standard layouts
         if "layout_doc" in request.files:
-            file = request.files["layout_doc"]
-            if file and file.filename and allowed_file(file.filename):
-                import base64
-                raw_bytes = file.read()
-                filename = secure_filename(f"mo_{int(time.time())}_{file.filename}")
-                filepath = os.path.join(MO_UPLOAD_DIR, filename)
-                with open(filepath, "wb") as out_f:
-                    out_f.write(raw_bytes)
-                ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-                mime_map = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "svg": "image/svg+xml", "webp": "image/webp", "gif": "image/gif"}
-                if ext in mime_map and len(raw_bytes) <= 1_500_000:
-                    b64 = base64.b64encode(raw_bytes).decode("ascii")
-                    data["layout_doc_url"] = f"data:{mime_map[ext]};base64,{b64}"
-                else:
-                    data["layout_doc_url"] = f"/static/uploads/mo_documents/{filename}"
-                data["layout_doc_filename"] = file.filename
+            doc_url, doc_fname = _save_uploaded_layout_doc(request.files["layout_doc"], prefix="mo")
+            if doc_url:
+                data["layout_doc_url"] = doc_url
+                data["layout_doc_filename"] = doc_fname
     else:
         data = request.json or {}
         rm_erp_val = (data.get("rm_erp") or "").strip()
@@ -2405,15 +2393,18 @@ def create_endbit_mo():
     if request.form or (request.content_type and "multipart/form-data" in request.content_type):
         data = request.form.to_dict()
         if "layout_doc" in request.files:
-            file = request.files["layout_doc"]
-            if file and file.filename and allowed_file(file.filename):
-                filename = secure_filename(f"mo_eb_{int(time.time())}_{file.filename}")
-                filepath = os.path.join(MO_UPLOAD_DIR, filename)
-                file.save(filepath)
-                data["layout_doc_url"] = f"/static/uploads/mo_documents/{filename}"
-                data["layout_doc_filename"] = file.filename
+            doc_url, doc_fname = _save_uploaded_layout_doc(request.files["layout_doc"], prefix="mo_eb")
+            if doc_url:
+                data["layout_doc_url"] = doc_url
+                data["layout_doc_filename"] = doc_fname
     else:
         data = request.json or {}
+
+    cid = (data.get("company_id") or session.get("company_id") or "PEPIPL").strip().upper()
+    if cid == "PEPI2":
+        cid = "PEI2"
+    data["company_id"] = cid
+    data["branch_code"] = (data.get("branch_code") or cid).strip().upper()
 
     record, err = MO_ENGINE.create_mo_from_endbit(data, created_by_role=created_by)
     if err:
@@ -2659,18 +2650,40 @@ def reject_mo(mo_number):
     return jsonify(mo)
 
 
+def _save_uploaded_layout_doc(file, prefix="mo"):
+    """Save an uploaded layout image/doc and return (url_or_data_uri, original_filename)."""
+    if not file or not file.filename or not allowed_file(file.filename):
+        return None, None
+    import base64
+    raw_bytes = file.read()
+    filename = secure_filename(f"{prefix}_{int(time.time())}_{file.filename}")
+    filepath = os.path.join(MO_UPLOAD_DIR, filename)
+    with open(filepath, "wb") as out_f:
+        out_f.write(raw_bytes)
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    mime_map = {
+        "png": "image/png",
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
+        "svg": "image/svg+xml",
+        "webp": "image/webp",
+        "gif": "image/gif",
+    }
+    if ext in mime_map and len(raw_bytes) <= 1_500_000:
+        b64 = base64.b64encode(raw_bytes).decode("ascii")
+        return f"data:{mime_map[ext]};base64,{b64}", file.filename
+    return f"/static/uploads/mo_documents/{filename}", file.filename
+
+
 def _extract_mo_edit_payload():
     """Extract JSON or multipart form payload (with optional layout_doc upload) for MO edit/resubmit."""
     if request.form or (request.content_type and "multipart/form-data" in request.content_type):
         data = request.form.to_dict()
         if "layout_doc" in request.files:
-            file = request.files["layout_doc"]
-            if file and file.filename and allowed_file(file.filename):
-                filename = secure_filename(f"mo_rev_{int(time.time())}_{file.filename}")
-                filepath = os.path.join(MO_UPLOAD_DIR, filename)
-                file.save(filepath)
-                data["layout_doc_url"] = f"/static/uploads/mo_documents/{filename}"
-                data["layout_doc_filename"] = file.filename
+            doc_url, doc_fname = _save_uploaded_layout_doc(request.files["layout_doc"], prefix="mo_rev")
+            if doc_url:
+                data["layout_doc_url"] = doc_url
+                data["layout_doc_filename"] = doc_fname
         return data
     return request.json or {}
 

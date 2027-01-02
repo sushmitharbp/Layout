@@ -2366,6 +2366,10 @@ class MOWorkflowEngine:
         ts = int(time.time())
         mo_number = (form_data.get("mo_number") or f"MO-EB-{ts}").strip()
         cutting_order_no = f"CUT-EB-{ts}"
+        eb_company = (form_data.get("company_id") or form_data.get("branch_code") or "PEPIPL").strip().upper()
+        if eb_company == "PEPI2":
+            eb_company = "PEI2"
+        eb_branch = (form_data.get("branch_code") or eb_company).strip().upper()
 
         # Parse dynamic parts payload early if available
         parts_data = form_data.get("parts")
@@ -2575,6 +2579,8 @@ class MOWorkflowEngine:
             "mo_number": mo_number,
             "part_no": part_no,
             "base_part": base_part,
+            "company_id": eb_company,
+            "branch_code": eb_branch,
             "rm_erp": f"ENDBIT {dim_str}" if dim_str else "MANUAL ENDBIT OFFCUT",
             "grade": grade,
             "is_standard_layout": False,
@@ -2606,26 +2612,64 @@ class MOWorkflowEngine:
         # Save to local store
         self._save_local(mo_record)
 
-        # Save to Supabase endbit_mo / app_mo
+        # Save to Supabase app_mo (so it appears in MO Workflow & survives restarts) AND endbit_mo
         if self.use_supabase:
+            import db_clean as clean_db
+            app_parts = mo_record.get("parts") or [{
+                "part_no": part_no,
+                "base_part": base_part,
+                "no_of_parts": target_qty,
+                "thickness": thickness,
+                "cut_length": cut_length,
+                "cut_width": cut_width,
+                "is_endbit_mo": True
+            }]
+            app_mo_data = {
+                "mo_no": mo_number,
+                "rm_code": mo_record.get("rm_erp"),
+                "grade": grade,
+                "thickness": thickness,
+                "length": offcut_length,
+                "width": offcut_width,
+                "company_id": eb_company,
+                "branch_code": eb_branch,
+                "no_of_rm_sheets": endbits_used,
+                "parts_produced": app_parts,
+                "parts_qty": target_qty,
+                "endbits": json.dumps([{"endbit_id": endbit_id, "name": endbit_name, "is_endbit_mo": True}]),
+                "endbit_weight": mo_record.get("scrap_weight") or 0,
+                "yield_pct": yield_val,
+                "workflow_path": "DIRECT_ERP",
+                "current_stage": "ERP",
+                "status": "PENDING_ERP",
+                "remarks": f"[{eb_company} - {eb_branch}] {notes}".strip(),
+                "created_by": created_by_role,
+                "audit_trail": mo_record.get("audit_trail", [])
+            }
+            app_res = clean_db.create_app_mo(app_mo_data, company_id=eb_company)
+            if not app_res.get("success"):
+                err_msg = app_res.get("error") or "Failed to save End Bit MO to app_mo"
+                print(f"[Create MO From Endbit] Error inserting Supabase app_mo: {err_msg}")
+                return None, f"Database insertion failed: {err_msg}"
+
             try:
-                import db_clean as clean_db
-                eb_company = mo_record.get("company_id") or "PEPIPL"
                 eb_payload = {
-                    "eb_mo_no": mo_record.get("mo_number"),
-                    "endbit_id": mo_record.get("endbit_id"),
+                    "eb_mo_no": mo_number,
+                    "endbit_id": endbit_id,
                     "endbit_code": mo_record.get("rm_erp") or mo_record.get("endbit_code") or "",
-                    "no_of_eb_sheets": mo_record.get("sheets_required") or 1,
-                    "parts_produced": mo_record.get("parts") or [],
-                    "parts_qty": mo_record.get("target_qty") or 0,
+                    "no_of_eb_sheets": endbits_used,
+                    "parts_produced": app_parts,
+                    "parts_qty": target_qty,
                     "scrap_weight": mo_record.get("scrap_weight") or 0,
-                    "yield_pct": mo_record.get("yield_pct") or 0,
-                    "current_stage": mo_record.get("current_stage") or "ERP",
-                    "status": mo_record.get("status") or "PENDING_ERP",
-                    "remarks": mo_record.get("notes") or "",
+                    "yield_pct": yield_val,
+                    "current_stage": "ERP",
+                    "status": "PENDING_ERP",
+                    "remarks": notes,
                     "company_id": eb_company
                 }
-                clean_db.create_endbit_mo(eb_payload, company_id=eb_company)
+                eb_res = clean_db.create_endbit_mo(eb_payload, company_id=eb_company)
+                if not eb_res.get("success"):
+                    print(f"[Create MO From Endbit] Warning inserting Supabase endbit_mo: {eb_res.get('error')}")
             except Exception as e:
                 print(f"[Create MO From Endbit] Error inserting Supabase endbit_mo: {e}")
 
@@ -3072,7 +3116,13 @@ class MOWorkflowEngine:
             "actor_name": ROLES.get("shearing", {}).get("name", "Shearing"),
             "timestamp": now_iso,
             "stage": routing["first_stage"],
-            "remarks": edit_remarks
+            "remarks": edit_remarks,
+            "meta": {
+                "is_standard_layout": mo.get("is_standard_layout"),
+                "layout_name": mo.get("layout_name", ""),
+                "layout_doc_url": mo.get("layout_doc_url", ""),
+                "layout_doc_filename": mo.get("layout_doc_filename", ""),
+            }
         })
 
         mo["workflow_path"] = routing["path"]
@@ -3205,7 +3255,13 @@ class MOWorkflowEngine:
             "actor_name": ROLES.get("shearing", {}).get("name", "Shearing"),
             "timestamp": now_iso,
             "stage": routing["first_stage"],
-            "remarks": f"{revision_remarks} (Resubmitted -> {routing['status']})"
+            "remarks": f"{revision_remarks} (Resubmitted -> {routing['status']})",
+            "meta": {
+                "is_standard_layout": mo.get("is_standard_layout"),
+                "layout_name": mo.get("layout_name", ""),
+                "layout_doc_url": mo.get("layout_doc_url", ""),
+                "layout_doc_filename": mo.get("layout_doc_filename", ""),
+            }
         })
 
         mo["workflow_path"] = routing["path"]
